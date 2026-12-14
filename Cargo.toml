@@ -37,6 +37,7 @@ package = "com.codergpt.blendrust"
 apk_name = "blend-rust"
 build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
 strip = "strip"
+resources = "android-res"
 
 [package.metadata.android.sdk]
 min_sdk_version = 29
@@ -45,6 +46,7 @@ target_sdk_version = 34
 [package.metadata.android.application]
 label = "Blend-rust"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+icon = "@mipmap/ic_launcher"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"

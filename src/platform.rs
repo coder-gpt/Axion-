@@ -46,7 +46,7 @@ pub fn init(app: winit::platform::android::activity::AndroidApp) {
 #[cfg(target_os = "android")]
 mod android {
     use super::ANDROID;
-    use jni::objects::{JByteArray, JObject, JString, JValue};
+    use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
     use jni::JNIEnv;
 
     type Result<T> = std::result::Result<T, String>;
@@ -185,6 +185,80 @@ mod android {
         })
     }
 
+    /// The compiled android-java/Keyboard.java.
+    const DEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/classes.dex"));
+
+    static KEYBOARD: std::sync::OnceLock<GlobalRef> = std::sync::OnceLock::new();
+
+    /// Loads the dialog class from the embedded dex the first time it is needed.
+    fn keyboard_class(env: &mut JNIEnv, activity: &JObject) -> jni::errors::Result<JClass<'static>> {
+        if KEYBOARD.get().is_none() {
+            let bytes = env.byte_array_from_slice(DEX)?;
+            let buffer = env
+                .call_static_method("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", &[JValue::Object(&bytes)])?
+                .l()?;
+            let parent = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+            let loader = env.new_object(
+                "dalvik/system/InMemoryDexClassLoader",
+                "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+                &[JValue::Object(&buffer), JValue::Object(&parent)],
+            )?;
+            let name = env.new_string("com.codergpt.blendrust.Keyboard")?;
+            let class = env
+                .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+                .l()?;
+            let _ = KEYBOARD.set(env.new_global_ref(class)?);
+        }
+        let global = KEYBOARD.get().expect("just set");
+        // SAFETY: the global reference is a class and is never released.
+        Ok(unsafe { JClass::from_raw(global.as_obj().as_raw()) })
+    }
+
+    pub fn show_keyboard(title: &str, initial: &str) -> Result<()> {
+        with_java("open the keyboard", |env, activity| {
+            let class = keyboard_class(env, activity)?;
+            let title = env.new_string(title)?;
+            let initial = env.new_string(initial)?;
+            env.call_static_method(
+                class,
+                "show",
+                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(activity), JValue::Object(&title), JValue::Object(&initial)],
+            )?;
+            Ok(Some(()))
+        })
+    }
+
+    /// None while the box is open; Some(None) if it was cancelled.
+    pub fn poll_keyboard() -> Result<Option<Option<String>>> {
+        with_java("read the keyboard", |env, activity| {
+            let class = keyboard_class(env, activity)?;
+            let reply = env.call_static_method(class, "poll", "()Ljava/lang/String;", &[])?.l()?;
+            if reply.is_null() {
+                return Ok(Some(None));
+            }
+            let text: String = env.get_string(&JString::from(reply))?.into();
+            Ok(Some(Some(text.strip_prefix('+').map(str::to_owned))))
+        })
+    }
+
+    pub fn open_url(url: &str) -> Result<()> {
+        with_java("open the link", |env, activity| {
+            let url = env.new_string(url)?;
+            let uri = env
+                .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&url)])?
+                .l()?;
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &[JValue::Object(&action), JValue::Object(&uri)],
+            )?;
+            env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+            Ok(Some(()))
+        })
+    }
+
     /// Downloads the APK to Downloads and opens Android's install prompt on it.
     pub fn download_and_install(url: &str, name: &str) -> Result<()> {
         const APK: &str = "application/vnd.android.package-archive";
@@ -215,4 +289,4 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub use android::{download_and_install, fetch_text, save_files};
+pub use android::{download_and_install, fetch_text, open_url, poll_keyboard, save_files, show_keyboard};

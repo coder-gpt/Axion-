@@ -81,6 +81,7 @@ pub enum Template {
     Empty,
     Block,
     Baseplate,
+    Sculpt,
 }
 
 impl Project {
@@ -89,6 +90,11 @@ impl Project {
         match template {
             Template::Empty => {}
             Template::Block => p.add(Shape::Block),
+            Template::Sculpt => {
+                p.add(Shape::Ball);
+                p.objects[0].pos = v3(0.0, 3.0, 0.0);
+                p.objects[0].size = v3(6.0, 6.0, 6.0);
+            }
             Template::Baseplate => {
                 let mut base = Object::new(Shape::Block, "Baseplate".into());
                 base.pos = v3(0.0, -0.5, 0.0);

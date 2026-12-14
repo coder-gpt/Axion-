@@ -1,5 +1,11 @@
 name: Release
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the site and offer it to installed apps
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -33,12 +39,12 @@ jobs:
       - name: Load signing key
         id: key
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+          if [ "${{ inputs.publish }}" = "true" ] && [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass:env KEYSTORE_PASSWORD > /dev/null
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Signing secrets are not set. Test build only; nothing will be published."
+            echo "::warning::Test build only (publishing is off, or the signing secrets are not set)."
             keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -storepass android -keypass android \
               -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
             echo "KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"

@@ -34,7 +34,12 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
    Installed apps check `api/version` on start and offer to install a newer build.
 3. Once, after the first run: **Settings > Pages > Deploy from a branch**, then `gh-pages` / `(root)`.
 
-Without the two secrets the workflow only test-builds and publishes nothing.
+Without the two secrets, or with *publish* unticked, the workflow only test-builds.
+
+## Icon
+
+`tools/make_icons.py` builds it from `assets/ferris-source.png`. Ferris is by Karen Rustad Tölva
+(public domain).
 
 ## Controls
 

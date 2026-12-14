@@ -121,6 +121,9 @@ pub fn pick(meshes: &[Mesh], origin: V3, dir: V3) -> Option<Hit> {
 pub struct Canvas {
     pub image: ColorImage,
     depth: Vec<f32>,
+    /// Pixels where the selected object is in front, for its outline.
+    mask: Vec<bool>,
+    selecting: bool,
     /// Pixels per screen point.
     scale: f32,
     origin: Pos2,
@@ -131,8 +134,10 @@ impl Canvas {
         let w = ((rect.width() * scale) as usize).max(1);
         let h = ((rect.height() * scale) as usize).max(1);
         Canvas {
-            image: ColorImage::filled([w, h], Color32::from_rgb(30, 32, 38)),
+            image: ColorImage::filled([w, h], Color32::from_rgb(57, 57, 57)),
             depth: vec![0.0; w * h],
+            mask: vec![false; w * h],
+            selecting: false,
             scale,
             origin: rect.min,
         }
@@ -144,6 +149,7 @@ impl Canvas {
         if inv_z > self.depth[i] {
             self.depth[i] = inv_z;
             self.image.pixels[i] = color;
+            self.mask[i] = self.selecting;
         }
     }
 
@@ -193,11 +199,9 @@ impl Canvas {
             }
             let n = n.norm();
             let lit = 0.35 + 0.65 * n.dot(light).max(0.0) + 0.1 * n.dot(-view.forward).max(0.0);
-            let mut rgb = color.map(|c| (c as f32 * lit).min(255.0));
-            if selected {
-                rgb = [rgb[0] * 0.75 + 20.0, rgb[1] * 0.75 + 45.0, rgb[2] * 0.75 + 70.0];
-            }
-            let shade = Color32::from_rgb(rgb[0] as u8, rgb[1] as u8, rgb[2] as u8);
+            let rgb = color.map(|c| (c as f32 * lit).min(255.0) as u8);
+            let shade = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+            self.selecting = selected;
 
             // Clip against the near plane, then fill the resulting fan.
             let tri = idx.map(|i| cam[i]);
@@ -218,6 +222,29 @@ impl Canvas {
         }
     }
 
+    /// Traces the edge of the selected object's visible pixels.
+    pub fn outline(&mut self, color: Color32) {
+        let [w, h] = self.image.size;
+        for y in 0..h {
+            for x in 0..w {
+                if self.mask[y * w + x] {
+                    continue;
+                }
+                let near = |dx: isize, dy: isize| {
+                    let (nx, ny) = (x as isize + dx, y as isize + dy);
+                    nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h
+                        && self.mask[ny as usize * w + nx as usize]
+                };
+                if [(-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)]
+                    .iter()
+                    .any(|&(dx, dy)| near(dx, dy))
+                {
+                    self.image.pixels[y * w + x] = color;
+                }
+            }
+        }
+    }
+
     /// Floor line that objects can hide.
     pub fn line(&mut self, view: &View, a: V3, b: V3, color: Color32) {
         let (mut a, mut b) = (view.to_camera(a), view.to_camera(b));
@@ -231,6 +258,7 @@ impl Canvas {
             b = b + (a - b) * ((NEAR - b.z) / (a.z - b.z));
         }
         let (p, q) = (self.to_pixel(view, a), self.to_pixel(view, b));
+        self.selecting = false;
         let steps = (q.0 - p.0).abs().max((q.1 - p.1).abs()).ceil().clamp(1.0, 4000.0) as usize;
         let [w, h] = self.image.size;
         for i in 0..=steps {

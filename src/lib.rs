@@ -2,6 +2,7 @@
 
 mod app;
 mod export;
+mod icons;
 mod keyboard;
 mod math;
 mod mesh;
@@ -9,6 +10,7 @@ mod platform;
 mod render;
 mod scene;
 mod sculpt;
+mod splash;
 mod update;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,7 @@
-//! Start screen and editor.
+//! App state and the editor screen.
 
 use crate::export::{export, Format};
+use crate::icons::{icon_button, Icon};
 use crate::keyboard::name_field;
 use crate::math::{v3, V3};
 use crate::mesh::{Mesh, Shape};
@@ -8,13 +9,21 @@ use crate::platform;
 use crate::render::{pick, Camera, Canvas, Hit, View};
 use crate::scene::{Library, Object, Project, Template};
 use crate::sculpt::{self, Brush};
+use crate::splash::Page;
 use crate::update;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 const STORAGE_KEY: &str = "projects";
+const LAST_KEY: &str = "last_project";
+pub const ORANGE: Color32 = Color32::from_rgb(255, 160, 40);
+const AXIS_COLORS: [(Axis, &str, Color32); 3] = [
+    (Axis::X, "X", Color32::from_rgb(230, 76, 92)),
+    (Axis::Y, "Y", Color32::from_rgb(128, 180, 50)),
+    (Axis::Z, "Z", Color32::from_rgb(70, 130, 230)),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tool {
+pub enum Tool {
     Select,
     Move,
     Rotate,
@@ -50,8 +59,8 @@ enum Drag {
     Grab { start: Mesh, center: V3, total: Vec2 },
 }
 
-struct Editor {
-    project: usize,
+pub struct Editor {
+    pub project: usize,
     camera: Camera,
     tool: Tool,
     axis: Axis,
@@ -110,162 +119,121 @@ impl Editor {
 }
 
 pub struct App {
-    projects: Vec<Project>,
-    library: Library,
-    editor: Option<Editor>,
-    new_name: String,
-    template: Template,
-    confirm_delete: Option<usize>,
-    message: String,
+    pub projects: Vec<Project>,
+    pub library: Library,
+    pub editor: Option<Editor>,
+    /// The project to return to with "Recover Last Session".
+    pub last: Option<usize>,
+    /// What the start screen is showing.
+    pub page: Page,
+    pub confirm_delete: Option<usize>,
+    pub message: String,
     texture: Option<egui::TextureHandle>,
-    update: update::Shared,
+    pub logo: egui::TextureHandle,
+    pub update: update::Shared,
     /// The version the user chose "Later" for.
-    skipped: Option<String>,
+    pub skipped: Option<String>,
+}
+
+/// Blender-like greys, a blue accent and finger-sized controls.
+fn style(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.all_styles_mut(|s| {
+        s.spacing.button_padding = Vec2::new(9.0, 7.0);
+        s.spacing.item_spacing = Vec2::new(6.0, 6.0);
+        s.spacing.interact_size.y = 30.0;
+        let v = &mut s.visuals;
+        v.panel_fill = Color32::from_gray(48);
+        v.window_fill = Color32::from_gray(36);
+        v.extreme_bg_color = Color32::from_gray(29);
+        v.selection.bg_fill = Color32::from_rgb(71, 114, 179);
+        v.selection.stroke.color = Color32::WHITE;
+        for (w, fill) in [
+            (&mut v.widgets.inactive, 84),
+            (&mut v.widgets.hovered, 101),
+            (&mut v.widgets.active, 101),
+            (&mut v.widgets.open, 70),
+        ] {
+            w.weak_bg_fill = Color32::from_gray(fill);
+            w.bg_fill = Color32::from_gray(fill);
+            w.fg_stroke.color = Color32::from_gray(230);
+        }
+    });
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut message = String::new();
-        let projects = match cc.storage.and_then(|s| s.get_string(STORAGE_KEY)) {
+        let projects: Vec<Project> = match cc.storage.and_then(|s| s.get_string(STORAGE_KEY)) {
             Some(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
                 message = format!("Saved projects could not be read: {e}");
                 Vec::new()
             }),
             None => Vec::new(),
         };
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
-        cc.egui_ctx.all_styles_mut(|s| {
-            // Finger-sized controls for phones.
-            s.spacing.button_padding = Vec2::new(10.0, 7.0);
-            s.spacing.item_spacing = Vec2::new(8.0, 8.0);
-            s.spacing.interact_size.y = 30.0;
-        });
+        let last = cc
+            .storage
+            .and_then(|s| s.get_string(LAST_KEY))
+            .and_then(|t| t.parse().ok())
+            .filter(|&i| i < projects.len());
+        style(&cc.egui_ctx);
+        // Written by tools/make_icons.py.
+        let pixels = include_bytes!("../assets/logo-96.rgba");
+        let image = egui::ColorImage::from_rgba_unmultiplied([96, 96], pixels);
+        let logo = cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR);
         let update = update::Shared::default();
         update::check(update.clone(), cc.egui_ctx.clone());
         App {
-            update,
-            skipped: None,
             projects,
             library: Library::new(),
             editor: None,
-            new_name: String::new(),
-            template: Template::Block,
+            last,
+            page: Page::Splash,
             confirm_delete: None,
             message,
             texture: None,
+            logo,
+            update,
+            skipped: None,
         }
     }
 
-    fn start_screen(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.set_max_width((ui.available_width() - 12.0).min(520.0));
-                ui.add_space(12.0);
-                ui.heading("Blend-rust");
-                ui.label("Model, sculpt and export to Roblox.");
-                if cfg!(target_os = "android") {
-                    self.update_row(ui);
-                }
-                ui.add_space(12.0);
-
-                ui.group(|ui| {
-                    ui.strong("New project");
-                    name_field(ui, &mut self.new_name, "Project name");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut self.template, Template::Block, "One block");
-                        ui.selectable_value(&mut self.template, Template::Empty, "Empty");
-                        ui.selectable_value(&mut self.template, Template::Baseplate, "Baseplate");
-                    });
-                    if ui.button("Create project").clicked() {
-                        let typed = self.new_name.trim();
-                        let name = if typed.is_empty() {
-                            format!("Project {}", self.projects.len() + 1)
-                        } else {
-                            typed.to_string()
-                        };
-                        self.projects.push(Project::new(name, self.template));
-                        self.open(self.projects.len() - 1);
-                        self.new_name.clear();
-                    }
-                });
-
-                ui.add_space(12.0);
-                ui.strong("Your projects");
-                if self.projects.is_empty() {
-                    ui.weak("None yet.");
-                }
-                let (mut open, mut copy, mut delete) = (None, None, None);
-                for (i, p) in self.projects.iter().enumerate().rev() {
-                    ui.group(|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(egui::RichText::new(&p.name).size(17.0));
-                        ui.weak(format!("{} object(s)", p.objects.len()));
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Open").clicked() {
-                                open = Some(i);
-                            }
-                            if ui.button("Duplicate").clicked() {
-                                copy = Some(i);
-                            }
-                            if self.confirm_delete == Some(i) {
-                                if ui.button("Really delete").clicked() {
-                                    delete = Some(i);
-                                }
-                                if ui.button("Keep").clicked() {
-                                    self.confirm_delete = None;
-                                }
-                            } else if ui.button("Delete").clicked() {
-                                self.confirm_delete = Some(i);
-                            }
-                        });
-                    });
-                }
-                if let Some(i) = open {
-                    self.open(i);
-                }
-                if let Some(i) = copy {
-                    let mut p = self.projects[i].clone();
-                    p.name += " copy";
-                    self.projects.push(p);
-                    self.confirm_delete = None;
-                }
-                if let Some(i) = delete {
-                    self.projects.remove(i);
-                    self.confirm_delete = None;
-                }
-                if !self.message.is_empty() {
-                    ui.colored_label(Color32::YELLOW, &self.message);
-                }
-            });
-        });
+    pub fn open(&mut self, i: usize) {
+        let mut editor = Editor::new(i);
+        // A sculpting project opens ready to sculpt.
+        if self.projects[i].name.starts_with("Sculpting") {
+            editor.tool = Tool::Sculpt;
+        }
+        editor.selected = (!self.projects[i].objects.is_empty()).then_some(0);
+        self.editor = Some(editor);
+        self.last = Some(i);
+        self.page = Page::Splash;
+        self.confirm_delete = None;
+        self.message.clear();
     }
 
-    fn update_status(&self) -> update::Status {
+    /// "New File": a project with the first free numbered name.
+    pub fn create(&mut self, stem: &str, template: Template) {
+        let name = (1..)
+            .map(|n| format!("{stem} {n}"))
+            .find(|n| self.projects.iter().all(|p| &p.name != n))
+            .unwrap();
+        self.projects.push(Project::new(name, template));
+        self.open(self.projects.len() - 1);
+    }
+
+    pub fn delete(&mut self, i: usize) {
+        self.projects.remove(i);
+        self.last = match self.last {
+            Some(l) if l == i => None,
+            Some(l) if l > i => Some(l - 1),
+            other => other,
+        };
+        self.confirm_delete = None;
+    }
+
+    pub fn update_status(&self) -> update::Status {
         self.update.lock().map(|s| s.clone()).unwrap_or_default()
-    }
-
-    fn update_row(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.weak(format!("Version {}", update::CURRENT));
-            let status = self.update_status();
-            let busy = matches!(status, update::Status::Checking | update::Status::Downloading(_));
-            if ui.add_enabled(!busy, egui::Button::new("Check for updates")).clicked() {
-                self.skipped = None;
-                update::check(self.update.clone(), ui.ctx().clone());
-            }
-            match status {
-                update::Status::Checking => {
-                    ui.spinner();
-                }
-                update::Status::UpToDate => {
-                    ui.weak("Up to date.");
-                }
-                update::Status::Failed(e) => {
-                    ui.colored_label(Color32::YELLOW, e);
-                }
-                _ => {}
-            }
-        });
     }
 
     /// Shown on either screen once a newer build is found.
@@ -278,6 +246,7 @@ impl App {
         egui::Window::new("Update available")
             .collapsible(false)
             .resizable(false)
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(format!("Version {} is ready. You have {}.", release.version, update::CURRENT));
@@ -299,30 +268,36 @@ impl App {
             });
     }
 
-    fn open(&mut self, i: usize) {
-        self.editor = Some(Editor::new(i));
-        self.confirm_delete = None;
-        self.message.clear();
-    }
-
     fn editor_screen(&mut self, ui: &mut egui::Ui) {
         let Some(ed) = self.editor.as_mut() else { return };
         let project = &mut self.projects[ed.project];
         let library = &self.library;
         let message = &mut self.message;
+        let logo = egui::Image::new((self.logo.id(), Vec2::splat(26.0)));
         let wide = ui.available_width() > 800.0;
         let mut leave = false;
+        let bar = |fill: u8| egui::Frame::new().fill(Color32::from_gray(fill)).inner_margin(6);
 
-        egui::Panel::top("top").show_inside(ui, |ui| {
+        egui::Panel::top("top").frame(bar(48)).show_inside(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                leave = ui.button("< Projects").clicked();
-                ui.strong(&project.name);
-                if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("Undo")).clicked() {
-                    ed.step_history(project, false);
-                }
-                if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("Redo")).clicked() {
-                    ed.step_history(project, true);
-                }
+                // Tight enough to keep the menus on one line on a phone.
+                ui.spacing_mut().button_padding.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
+                leave = ui.add(egui::Button::image(logo)).on_hover_text("Start screen").clicked();
+                mode_menu(ui, ed);
+                ui.menu_button("View", |ui| view_menu(ui, ed, project));
+                ui.menu_button("Select", |ui| {
+                    for (i, o) in project.objects.iter().enumerate() {
+                        if ui.selectable_label(ed.selected == Some(i), &o.name).clicked() {
+                            ed.selected = Some(i);
+                            ui.close();
+                        }
+                    }
+                    if ui.button("None").clicked() {
+                        ed.selected = None;
+                        ui.close();
+                    }
+                });
                 ui.menu_button("Add", |ui| {
                     for shape in Shape::ALL {
                         if ui.button(shape.name()).clicked() {
@@ -333,6 +308,15 @@ impl App {
                         }
                     }
                 });
+                ui.menu_button("Object", |ui| object_menu(ui, ed, project));
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("Undo")).clicked() {
+                    ed.step_history(project, false);
+                }
+                if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("Redo")).clicked() {
+                    ed.step_history(project, true);
+                }
                 ui.menu_button("Export", |ui| {
                     for format in Format::ALL {
                         if ui.button(format.label()).clicked() {
@@ -350,23 +334,12 @@ impl App {
                     }
                 });
                 if !wide {
-                    ui.toggle_value(&mut ed.show_panel, "Objects");
+                    ui.toggle_value(&mut ed.show_panel, "Scene");
                 }
             });
         });
 
-        egui::Panel::bottom("tools").show_inside(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (tool, name) in [
-                    (Tool::Select, "Select"),
-                    (Tool::Move, "Move"),
-                    (Tool::Rotate, "Rotate"),
-                    (Tool::Resize, "Resize"),
-                    (Tool::Sculpt, "Sculpt"),
-                ] {
-                    ui.selectable_value(&mut ed.tool, tool, name);
-                }
-            });
+        egui::Panel::bottom("tools").frame(bar(48)).show_inside(ui, |ui| {
             match ed.tool {
                 Tool::Move | Tool::Rotate | Tool::Resize => {
                     ui.horizontal_wrapped(|ui| {
@@ -378,11 +351,6 @@ impl App {
                     });
                 }
                 Tool::Sculpt => {
-                    ui.horizontal_wrapped(|ui| {
-                        for b in Brush::ALL {
-                            ui.selectable_value(&mut ed.brush, b, format!("{b:?}"));
-                        }
-                    });
                     ui.add(egui::Slider::new(&mut ed.radius, 0.2..=8.0).logarithmic(true).text("Size"));
                     ui.horizontal_wrapped(|ui| {
                         ui.add(egui::Slider::new(&mut ed.strength, 0.05..=1.0).text("Strength"));
@@ -390,7 +358,7 @@ impl App {
                     });
                 }
                 Tool::Select => {
-                    ui.weak("Tap an object to select it. Drag to orbit, pinch or scroll to zoom.");
+                    ui.weak("Tap an object to select it. Drag to orbit, pinch to zoom.");
                 }
             }
             if !message.is_empty() {
@@ -404,10 +372,10 @@ impl App {
         });
 
         if wide {
-            egui::Panel::right("objects").default_size(230.0).show_inside(ui, |ui| object_panel(ui, ed, project));
+            egui::Panel::right("objects").default_size(240.0).show_inside(ui, |ui| object_panel(ui, ed, project));
         } else if ed.show_panel {
             egui::Panel::bottom("objects_narrow")
-                .exact_size((ui.available_height() * 0.45).round())
+                .exact_size((ui.available_height() * 0.5).round())
                 .show_inside(ui, |ui| object_panel(ui, ed, project));
         }
 
@@ -417,15 +385,85 @@ impl App {
 
         if leave {
             self.editor = None;
+            self.page = Page::Splash;
             self.message.clear();
         }
     }
 }
 
+fn mode_menu(ui: &mut egui::Ui, ed: &mut Editor) {
+    let sculpting = ed.tool == Tool::Sculpt;
+    let label = if sculpting { "Sculpt Mode" } else { "Object Mode" };
+    ui.menu_button(label, |ui| {
+        if ui.selectable_label(!sculpting, "Object Mode").clicked() {
+            ed.tool = Tool::Move;
+            ui.close();
+        }
+        if ui.selectable_label(sculpting, "Sculpt Mode").clicked() {
+            ed.tool = Tool::Sculpt;
+            ui.close();
+        }
+    });
+}
+
+fn view_menu(ui: &mut egui::Ui, ed: &mut Editor, project: &Project) {
+    use std::f32::consts::FRAC_PI_2;
+    for (name, yaw, pitch) in [("Front", 0.0, 0.0), ("Right", FRAC_PI_2, 0.0), ("Top", 0.0, 1.5)] {
+        if ui.button(name).clicked() {
+            ed.camera.yaw = yaw;
+            ed.camera.pitch = pitch;
+            ui.close();
+        }
+    }
+    if ui.button("Frame selected").clicked() {
+        if let Some(o) = ed.selected.and_then(|i| project.objects.get(i)) {
+            ed.camera.target = o.pos;
+            ed.camera.distance = (o.size.len() * 3.0).clamp(4.0, 300.0);
+        }
+        ui.close();
+    }
+    if ui.button("Reset view").clicked() {
+        ed.camera = Camera::default();
+        ui.close();
+    }
+}
+
+fn object_menu(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
+    let Some(i) = ed.selected.filter(|&i| i < project.objects.len()) else {
+        ui.weak("Nothing selected");
+        return;
+    };
+    if ui.button("Duplicate").clicked() {
+        duplicate(ed, project, i);
+        ui.close();
+    }
+    if ui.button("Delete").clicked() {
+        ed.checkpoint(project);
+        project.objects.remove(i);
+        ed.selected = None;
+        ui.close();
+    } else if project.objects[i].sculpted.is_some() && ui.button("Reset sculpt").clicked() {
+        ed.checkpoint(project);
+        project.objects[i].sculpted = None;
+        ui.close();
+    }
+}
+
+fn duplicate(ed: &mut Editor, project: &mut Project, i: usize) {
+    ed.checkpoint(project);
+    let mut copy = project.objects[i].clone();
+    copy.name = project.unique_name(copy.shape.name());
+    copy.pos.x += copy.size.x;
+    project.objects.push(copy);
+    ed.selected = Some(project.objects.len() - 1);
+}
+
 /// Object list and exact values for the selection.
 fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.strong("Objects");
+        ui.weak("Project");
+        name_field(ui, &mut project.name, "Project name");
+        ui.strong("Scene Collection");
         if project.objects.is_empty() {
             ui.weak("Use Add to create one.");
         }
@@ -475,25 +513,6 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             ed.redo.clear();
         }
 
-        ui.horizontal(|ui| {
-            if ui.button("Duplicate").clicked() {
-                ed.checkpoint(project);
-                let mut copy = project.objects[i].clone();
-                copy.name = project.unique_name(copy.shape.name());
-                copy.pos.x += copy.size.x;
-                project.objects.push(copy);
-                ed.selected = Some(project.objects.len() - 1);
-            }
-            if ui.button("Delete").clicked() {
-                ed.checkpoint(project);
-                project.objects.remove(i);
-                ed.selected = None;
-            }
-        });
-        if ed.selected == Some(i) && project.objects[i].sculpted.is_some() && ui.button("Reset sculpt").clicked() {
-            ed.checkpoint(project);
-            project.objects[i].sculpted = None;
-        }
     });
 }
 
@@ -519,13 +538,14 @@ fn viewport(
     let mut canvas = Canvas::new(rect, ui.ctx().pixels_per_point().min(1.25));
     for i in -16..=16 {
         let s = i as f32 * 2.0;
-        let color = |axis: Color32| if i == 0 { axis } else { Color32::from_gray(62) };
-        canvas.line(&view, v3(s, 0.0, -32.0), v3(s, 0.0, 32.0), color(Color32::from_rgb(70, 100, 190)));
-        canvas.line(&view, v3(-32.0, 0.0, s), v3(32.0, 0.0, s), color(Color32::from_rgb(180, 70, 70)));
+        let color = |axis: Color32| if i == 0 { axis } else { Color32::from_gray(78) };
+        canvas.line(&view, v3(s, 0.0, -32.0), v3(s, 0.0, 32.0), color(AXIS_COLORS[2].2));
+        canvas.line(&view, v3(-32.0, 0.0, s), v3(32.0, 0.0, s), color(AXIS_COLORS[0].2));
     }
     for (i, (o, m)) in project.objects.iter().zip(&meshes).enumerate() {
         canvas.mesh(&view, m, o.color, ed.selected == Some(i));
     }
+    canvas.outline(ORANGE);
     let image = canvas.image;
     let options = egui::TextureOptions::LINEAR;
     match texture {
@@ -538,6 +558,94 @@ fn viewport(
         painter.image(t.id(), rect, uv, Color32::WHITE);
     }
     overlay(&painter, ed, project, &meshes, &view, response.hover_pos().or(response.interact_pointer_pos()));
+    hud(&painter, ed, project, rect);
+    toolbar(ui, ed, rect);
+    navigation_gizmo(ui, ed, &view, rect);
+}
+
+/// Text in the corner, as in Blender.
+fn hud(painter: &egui::Painter, ed: &Editor, project: &Project, rect: Rect) {
+    let selected = ed.selected.and_then(|i| project.objects.get(i)).map_or("-", |o| o.name.as_str());
+    let tool = match ed.tool {
+        Tool::Select => "Select".to_string(),
+        Tool::Move => "Move".to_string(),
+        Tool::Rotate => "Rotate".to_string(),
+        Tool::Resize => "Resize".to_string(),
+        Tool::Sculpt => format!("{:?} brush", ed.brush),
+    };
+    for (line, text) in ["User Perspective".to_string(), format!("{} | {selected}", project.name), tool]
+        .into_iter()
+        .enumerate()
+    {
+        painter.text(
+            rect.min + Vec2::new(56.0, 8.0 + line as f32 * 16.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::proportional(12.5),
+            Color32::from_gray(225),
+        );
+    }
+}
+
+/// The vertical tool strip on the left.
+fn toolbar(ui: &mut egui::Ui, ed: &mut Editor, rect: Rect) {
+    let area = Rect::from_min_size(rect.min + Vec2::splat(6.0), Vec2::new(44.0, rect.height() - 12.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    child.spacing_mut().item_spacing.y = 2.0;
+    if ed.tool == Tool::Sculpt {
+        for (brush, icon) in Brush::ALL.into_iter().zip([Icon::Draw, Icon::Carve, Icon::Inflate, Icon::Smooth, Icon::Grab]) {
+            if icon_button(&mut child, icon, ed.brush == brush).on_hover_text(format!("{brush:?}")).clicked() {
+                ed.brush = brush;
+            }
+        }
+    } else {
+        for (tool, icon, name) in [
+            (Tool::Select, Icon::Select, "Select"),
+            (Tool::Move, Icon::Move, "Move"),
+            (Tool::Rotate, Icon::Rotate, "Rotate"),
+            (Tool::Resize, Icon::Scale, "Resize"),
+        ] {
+            if icon_button(&mut child, icon, ed.tool == tool).on_hover_text(name).clicked() {
+                ed.tool = tool;
+            }
+        }
+    }
+}
+
+/// The axis ball in the top right corner; tap an end to look from there.
+fn navigation_gizmo(ui: &mut egui::Ui, ed: &mut Editor, view: &View, rect: Rect) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let center = Pos2::new(rect.right() - 44.0, rect.top() + 44.0);
+    let painter = ui.painter_at(rect);
+    let mut ends = Vec::new();
+    for (axis, name, color) in AXIS_COLORS {
+        for sign in [1.0_f32, -1.0] {
+            let d = axis.dir() * sign;
+            let at = center + Vec2::new(d.dot(view.right), -d.dot(view.up)) * 28.0;
+            ends.push((d.dot(view.forward), at, axis, sign, name, color));
+        }
+    }
+    // Far ends first so near ones sit on top.
+    ends.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (n, &(_, at, axis, sign, name, color)) in ends.iter().enumerate() {
+        if sign > 0.0 {
+            painter.line_segment([center, at], Stroke::new(2.0_f32, color));
+            painter.circle_filled(at, 9.0, color);
+            painter.text(at, egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(11.0), Color32::BLACK);
+        } else {
+            painter.circle(at, 7.0, color.gamma_multiply(0.45), Stroke::new(1.0_f32, color));
+        }
+        let hit = Rect::from_center_size(at, Vec2::splat(22.0));
+        if ui.interact(hit, ui.id().with(("gizmo", n)), Sense::click()).clicked() {
+            let (yaw, pitch) = match axis {
+                Axis::X => (FRAC_PI_2 * sign, 0.0),
+                Axis::Y => (0.0, 1.5 * sign),
+                _ => (if sign > 0.0 { 0.0 } else { PI }, 0.0),
+            };
+            ed.camera.yaw = yaw;
+            ed.camera.pitch = pitch;
+        }
+    }
 }
 
 /// Camera controls: two fingers, scroll wheel, right and middle drag.
@@ -770,11 +878,7 @@ fn overlay(
     }
     let Some(o) = ed.selected.and_then(|i| project.objects.get(i)) else { return };
     let length = view.units_per_point(o.pos) * 70.0;
-    for (axis, name, color) in [
-        (Axis::X, "X", Color32::from_rgb(235, 80, 80)),
-        (Axis::Y, "Y", Color32::from_rgb(90, 210, 90)),
-        (Axis::Z, "Z", Color32::from_rgb(90, 140, 250)),
-    ] {
+    for (axis, name, color) in AXIS_COLORS {
         // Resize works on the object's own axes, the others on world axes.
         let dir = if ed.tool == Tool::Resize { o.rotation().apply(axis.dir()) } else { axis.dir() };
         if let (Some(a), Some(b)) = (view.project(o.pos), view.project(o.pos + dir * length)) {
@@ -799,6 +903,7 @@ impl eframe::App for App {
         if let Ok(text) = serde_json::to_string(&self.projects) {
             storage.set_string(STORAGE_KEY, text);
         }
+        storage.set_string(LAST_KEY, self.last.map_or_else(String::new, |i| i.to_string()));
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {
