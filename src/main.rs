@@ -1,21 +1,10 @@
-mod app;
-mod export;
-mod math;
-mod mesh;
-mod platform;
-mod render;
-mod scene;
-mod sculpt;
-#[cfg(test)]
-mod tests;
-
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1100.0, 720.0]),
         ..Default::default()
     };
-    eframe::run_native("Blend-rust", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    eframe::run_native(blend_rust::APP_NAME, options, blend_rust::creator())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -28,8 +17,11 @@ fn main() {
             .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
             .expect("index.html needs <canvas id=\"app\">");
         eframe::WebRunner::new()
-            .start(canvas, Default::default(), Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+            .start(canvas, Default::default(), blend_rust::creator())
             .await
             .expect("failed to start (is WebGL available?)");
     });
 }
+
+#[cfg(target_os = "android")]
+fn main() {}

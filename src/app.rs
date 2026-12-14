@@ -1,6 +1,7 @@
 //! Start screen and editor.
 
 use crate::export::{export, Format};
+use crate::keyboard::name_field;
 use crate::math::{v3, V3};
 use crate::mesh::{Mesh, Shape};
 use crate::platform;
@@ -158,11 +159,7 @@ impl App {
 
                 ui.group(|ui| {
                     ui.strong("New project");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_name)
-                            .hint_text("Project name")
-                            .desired_width(f32::INFINITY),
-                    );
+                    name_field(ui, &mut self.new_name, "Project name");
                     ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(&mut self.template, Template::Block, "One block");
                         ui.selectable_value(&mut self.template, Template::Empty, "Empty");
@@ -378,7 +375,9 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             began |= r.drag_started() || r.gained_focus();
         };
         let o = &mut project.objects[i];
-        track(ui.text_edit_singleline(&mut o.name));
+        let renamed = name_field(ui, &mut o.name, "Object name");
+        let typed_here = cfg!(target_os = "android") && renamed.changed();
+        track(renamed);
         for (label, value, speed, low) in [
             ("Position", &mut o.pos, 0.1, -2048.0),
             ("Rotation", &mut o.rot, 1.0, -360.0),
@@ -401,7 +400,7 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
         if began {
             ui.data_mut(|d| d.insert_temp(pending, true));
         }
-        if edited && (began || ui.data_mut(|d| d.remove_temp::<bool>(pending)).is_some()) {
+        if edited && (began || typed_here || ui.data_mut(|d| d.remove_temp::<bool>(pending)).is_some()) {
             ed.undo.push(before);
             ed.redo.clear();
         }

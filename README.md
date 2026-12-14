@@ -1,6 +1,6 @@
 # Blend-rust
 
-A small 3D modeling and sculpting app written in Rust. It runs on desktop and in a phone browser.
+A small 3D modeling and sculpting app written in Rust. It runs on Android, desktop and in a browser.
 
 - **Projects** on the start screen: create, open, duplicate, delete. They save automatically.
 - **Shapes:** Block, Ball, Cylinder, Wedge.
@@ -9,6 +9,11 @@ A small 3D modeling and sculpting app written in Rust. It runs on desktop and in
 - **Export:** `.rbxmx`, `.obj`, `.stl`, `.glb`, project backup.
 
 ## Run
+
+Android (10 or newer): run the **Android** workflow from the Actions tab, then download
+`blend-rust-apk` from that run, unzip it and install the APK. Exports go to `Downloads/Blend-rust`.
+The signing key is cached by GitHub and dropped after a week without builds. If an update then
+refuses to install, you have to uninstall first, which deletes the projects stored in the app.
 
 Desktop: `cargo run --release` (exports go to `exports/`).
 
