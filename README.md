@@ -21,12 +21,14 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
 
 1. Create a signing key (once), for example in Termux, and keep a private backup of it:
 
-       pkg install openjdk-17 gh
+       pkg install openjdk-17
        keytool -genkeypair -keystore blend-rust.keystore -alias androiddebugkey \
          -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Blend-rust"
-       gh auth login
-       base64 -w0 blend-rust.keystore | gh secret set ANDROID_KEYSTORE_BASE64 -R coder-gpt/Blend-rust
-       gh secret set ANDROID_KEYSTORE_PASSWORD -R coder-gpt/Blend-rust
+       base64 -w0 blend-rust.keystore > keystore.txt
+
+   In the repo under **Settings > Secrets and variables > Actions**, add
+   `ANDROID_KEYSTORE_BASE64` (the contents of `keystore.txt`) and
+   `ANDROID_KEYSTORE_PASSWORD` (the password you chose). Then delete `keystore.txt`.
 
 2. Run the **Release** workflow. It publishes the web app, `blend-rust.apk` and `api/version`.
    Installed apps check `api/version` on start and offer to install a newer build.
