@@ -1,0 +1,91 @@
+name: Release
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.key.outputs.publish }}
+    env:
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown
+
+      # Each run gets a higher version, which is what the app's update check compares.
+      - name: Set version
+        run: |
+          version="0.$((GITHUB_RUN_NUMBER / 256 + 1)).$((GITHUB_RUN_NUMBER % 256))"
+          sed -i "0,/^version = .*/s//version = \"$version\"/" Cargo.toml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: cargo test
+
+      - name: Load signing key
+        id: key
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass:env KEYSTORE_PASSWORD > /dev/null
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Signing secrets are not set. Test build only; nothing will be published."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -storepass android -keypass android \
+              -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
+            echo "KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Find the Pages address
+        id: pages
+        if: steps.key.outputs.publish == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Build APK
+        env:
+          BLEND_UPDATE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          cargo install cargo-apk --version 0.10.0 --locked
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          cargo apk build --release --lib
+
+      - name: Assemble site
+        run: |
+          ./build-web.sh
+          mkdir -p dist/api
+          cp target/release/apk/blend-rust.apk dist/
+          printf '{"version":"%s","apk":"blend-rust.apk"}\n' "$VERSION" > dist/api/version
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.key.outputs.publish == 'true'
+        with:
+          path: dist
+
+  # A separate job, so a failed deploy can be re-run without rebuilding.
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

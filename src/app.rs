@@ -8,6 +8,7 @@ use crate::platform;
 use crate::render::{pick, Camera, Canvas, Hit, View};
 use crate::scene::{Library, Object, Project, Template};
 use crate::sculpt::{self, Brush};
+use crate::update;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 const STORAGE_KEY: &str = "projects";
@@ -117,6 +118,9 @@ pub struct App {
     confirm_delete: Option<usize>,
     message: String,
     texture: Option<egui::TextureHandle>,
+    update: update::Shared,
+    /// The version the user chose "Later" for.
+    skipped: Option<String>,
 }
 
 impl App {
@@ -136,7 +140,11 @@ impl App {
             s.spacing.item_spacing = Vec2::new(8.0, 8.0);
             s.spacing.interact_size.y = 30.0;
         });
+        let update = update::Shared::default();
+        update::check(update.clone(), cc.egui_ctx.clone());
         App {
+            update,
+            skipped: None,
             projects,
             library: Library::new(),
             editor: None,
@@ -155,6 +163,9 @@ impl App {
                 ui.add_space(12.0);
                 ui.heading("Blend-rust");
                 ui.label("Model, sculpt and export to Roblox.");
+                if cfg!(target_os = "android") {
+                    self.update_row(ui);
+                }
                 ui.add_space(12.0);
 
                 ui.group(|ui| {
@@ -227,6 +238,65 @@ impl App {
                 }
             });
         });
+    }
+
+    fn update_status(&self) -> update::Status {
+        self.update.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    fn update_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("Version {}", update::CURRENT));
+            let status = self.update_status();
+            let busy = matches!(status, update::Status::Checking | update::Status::Downloading(_));
+            if ui.add_enabled(!busy, egui::Button::new("Check for updates")).clicked() {
+                self.skipped = None;
+                update::check(self.update.clone(), ui.ctx().clone());
+            }
+            match status {
+                update::Status::Checking => {
+                    ui.spinner();
+                }
+                update::Status::UpToDate => {
+                    ui.weak("Up to date.");
+                }
+                update::Status::Failed(e) => {
+                    ui.colored_label(Color32::YELLOW, e);
+                }
+                _ => {}
+            }
+        });
+    }
+
+    /// Shown on either screen once a newer build is found.
+    fn update_prompt(&mut self, ctx: &egui::Context) {
+        let (release, downloading) = match self.update_status() {
+            update::Status::Available(r) if self.skipped.as_ref() != Some(&r.version) => (r, false),
+            update::Status::Downloading(r) => (r, true),
+            _ => return,
+        };
+        egui::Window::new("Update available")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(format!("Version {} is ready. You have {}.", release.version, update::CURRENT));
+                if downloading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Downloading...");
+                    });
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Install").clicked() {
+                        update::install(release.clone(), self.update.clone(), ui.ctx().clone());
+                    }
+                    if ui.button("Later").clicked() {
+                        self.skipped = Some(release.version.clone());
+                    }
+                });
+            });
     }
 
     fn open(&mut self, i: usize) {
@@ -722,6 +792,7 @@ impl eframe::App for App {
         } else {
             self.start_screen(ui);
         }
+        self.update_prompt(ui.ctx());
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

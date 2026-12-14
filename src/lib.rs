@@ -9,6 +9,7 @@ mod platform;
 mod render;
 mod scene;
 mod sculpt;
+mod update;
 #[cfg(test)]
 mod tests;
 

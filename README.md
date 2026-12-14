@@ -10,17 +10,29 @@ A small 3D modeling and sculpting app written in Rust. It runs on Android, deskt
 
 ## Run
 
-Android (10 or newer): run the **Android** workflow from the Actions tab, then download
-`blend-rust-apk` from that run, unzip it and install the APK. Exports go to `Downloads/Blend-rust`.
-The signing key is cached by GitHub and dropped after a week without builds. If an update then
-refuses to install, you have to uninstall first, which deletes the projects stored in the app.
+Android (10 or newer): install `blend-rust.apk` from the Pages site. Exports go to
+`Downloads/Blend-rust`.
 
 Desktop: `cargo run --release` (exports go to `exports/`).
 
 Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub Codespace.
 
-To host it, set **Settings → Pages → Source** to *GitHub Actions*, then run the **Web** workflow
-from the Actions tab.
+## Releasing
+
+1. Set **Settings > Pages > Source** to *GitHub Actions* (once).
+2. Create a signing key (once), for example in Termux, and keep a private backup of it:
+
+       pkg install openjdk-17 gh
+       keytool -genkeypair -keystore blend-rust.keystore -alias androiddebugkey \
+         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Blend-rust"
+       gh auth login
+       base64 -w0 blend-rust.keystore | gh secret set ANDROID_KEYSTORE_BASE64 -R coder-gpt/Blend-rust
+       gh secret set ANDROID_KEYSTORE_PASSWORD -R coder-gpt/Blend-rust
+
+3. Run the **Release** workflow. It publishes the web app, `blend-rust.apk` and `api/version`.
+   Installed apps check `api/version` on start and offer to install a newer build.
+
+Without the two secrets the workflow only test-builds and publishes nothing.
 
 ## Controls
 

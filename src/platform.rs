@@ -43,73 +43,176 @@ pub fn init(app: winit::platform::android::activity::AndroidApp) {
     let _ = ANDROID.set(app);
 }
 
-/// Writes through Android's MediaStore, which needs no storage permission.
 #[cfg(target_os = "android")]
-pub fn save_files(files: &[(String, Vec<u8>)]) -> Result<String, String> {
-    use jni::objects::{JObject, JValue};
+mod android {
+    use super::ANDROID;
+    use jni::objects::{JByteArray, JObject, JString, JValue};
+    use jni::JNIEnv;
 
-    let app = ANDROID.get().ok_or("app not ready")?;
-    // SAFETY: both pointers come from the running activity and outlive this call.
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|e| e.to_string())?;
-    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    type Result<T> = std::result::Result<T, String>;
 
-    for (name, data) in files {
-        let result = env.with_local_frame(32, |env| -> jni::errors::Result<bool> {
-            let resolver = env
-                .call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?
-                .l()?;
-            let values = env.new_object("android/content/ContentValues", "()V", &[])?;
-            for (key, value) in [
-                ("_display_name", name.as_str()),
-                ("mime_type", "application/octet-stream"),
-                ("relative_path", "Download/Blend-rust"),
-            ] {
-                let key = env.new_string(key)?;
-                let value = env.new_string(value)?;
-                env.call_method(
-                    &values,
-                    "put",
-                    "(Ljava/lang/String;Ljava/lang/String;)V",
-                    &[JValue::Object(&key), JValue::Object(&value)],
-                )?;
-            }
-            let downloads = env
-                .get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?
-                .l()?;
-            let uri = env
-                .call_method(
-                    &resolver,
-                    "insert",
-                    "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
-                    &[JValue::Object(&downloads), JValue::Object(&values)],
-                )?
-                .l()?;
-            if uri.is_null() {
-                return Ok(false);
-            }
-            let stream = env
-                .call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[JValue::Object(&uri)])?
-                .l()?;
-            if stream.is_null() {
-                return Ok(false);
-            }
-            let bytes = env.byte_array_from_slice(data)?;
-            env.call_method(&stream, "write", "([B)V", &[JValue::Object(&bytes)])?;
-            env.call_method(&stream, "close", "()V", &[])?;
-            Ok(true)
-        });
+    /// Runs `work` with a JNI environment and the activity, turning Java exceptions into text.
+    fn with_java<T>(
+        what: &str,
+        work: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<Option<T>>,
+    ) -> Result<T> {
+        let app = ANDROID.get().ok_or("app not ready")?;
+        // SAFETY: both pointers come from the running activity, which outlives this call.
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|e| e.to_string())?;
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let result = env.with_local_frame(64, |env| work(env, &activity));
         match result {
-            Ok(true) => {}
+            Ok(Some(value)) => Ok(value),
             other => {
                 // A pending Java exception would break every later call.
                 let _ = env.exception_clear();
-                return Err(match other {
-                    Err(e) => format!("could not save {name}: {e}"),
-                    _ => format!("Android refused to create {name}"),
-                });
+                Err(match other {
+                    Err(e) => format!("could not {what}: {e}"),
+                    _ => format!("could not {what}"),
+                })
             }
         }
     }
-    Ok("Saved to Downloads/Blend-rust".into())
+
+    /// Creates a file in Downloads/Blend-rust. MediaStore needs no storage permission.
+    fn create_download<'a>(
+        env: &mut JNIEnv<'a>,
+        activity: &JObject,
+        name: &str,
+        mime: &str,
+    ) -> jni::errors::Result<Option<(JObject<'a>, JObject<'a>)>> {
+        let resolver = env
+            .call_method(activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?
+            .l()?;
+        let values = env.new_object("android/content/ContentValues", "()V", &[])?;
+        for (key, value) in [
+            ("_display_name", name),
+            ("mime_type", mime),
+            ("relative_path", "Download/Blend-rust"),
+        ] {
+            let key = env.new_string(key)?;
+            let value = env.new_string(value)?;
+            env.call_method(
+                &values,
+                "put",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(&key), JValue::Object(&value)],
+            )?;
+        }
+        let downloads = env
+            .get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?
+            .l()?;
+        let uri = env
+            .call_method(
+                &resolver,
+                "insert",
+                "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
+                &[JValue::Object(&downloads), JValue::Object(&values)],
+            )?
+            .l()?;
+        if uri.is_null() {
+            return Ok(None);
+        }
+        let stream = env
+            .call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[JValue::Object(&uri)])?
+            .l()?;
+        Ok((!stream.is_null()).then_some((uri, stream)))
+    }
+
+    pub fn save_files(files: &[(String, Vec<u8>)]) -> Result<String> {
+        for (name, data) in files {
+            with_java(&format!("save {name}"), |env, activity| {
+                let Some((_, stream)) = create_download(env, activity, name, "application/octet-stream")? else {
+                    return Ok(None);
+                };
+                let bytes = env.byte_array_from_slice(data)?;
+                env.call_method(&stream, "write", "([B)V", &[JValue::Object(&bytes)])?;
+                env.call_method(&stream, "close", "()V", &[])?;
+                Ok(Some(()))
+            })?;
+        }
+        Ok("Saved to Downloads/Blend-rust".into())
+    }
+
+    /// Opens an HTTPS connection and returns its body stream, or None unless the reply is 200.
+    fn open<'a>(env: &mut JNIEnv<'a>, url: &str) -> jni::errors::Result<Option<JObject<'a>>> {
+        let url = env.new_string(url)?;
+        let url = env.new_object("java/net/URL", "(Ljava/lang/String;)V", &[JValue::Object(&url)])?;
+        let connection = env.call_method(&url, "openConnection", "()Ljava/net/URLConnection;", &[])?.l()?;
+        for setter in ["setConnectTimeout", "setReadTimeout"] {
+            env.call_method(&connection, setter, "(I)V", &[JValue::Int(15_000)])?;
+        }
+        if env.call_method(&connection, "getResponseCode", "()I", &[])?.i()? != 200 {
+            return Ok(None);
+        }
+        let stream = env.call_method(&connection, "getInputStream", "()Ljava/io/InputStream;", &[])?.l()?;
+        Ok(Some(stream))
+    }
+
+    /// Feeds the stream to `sink` in chunks, using one Java buffer for the whole transfer.
+    fn drain(
+        env: &mut JNIEnv,
+        input: &JObject,
+        mut sink: impl FnMut(&mut JNIEnv, &JByteArray, i32) -> jni::errors::Result<()>,
+    ) -> jni::errors::Result<()> {
+        let buffer = env.new_byte_array(64 * 1024)?;
+        loop {
+            let n = env.call_method(input, "read", "([B)I", &[JValue::Object(&buffer)])?.i()?;
+            if n < 0 {
+                break;
+            }
+            sink(env, &buffer, n)?;
+        }
+        env.call_method(input, "close", "()V", &[])?;
+        Ok(())
+    }
+
+    pub fn fetch_text(url: &str) -> Result<String> {
+        with_java("check for updates", |env, _| {
+            let Some(input) = open(env, url)? else { return Ok(None) };
+            let mut body = Vec::new();
+            drain(env, &input, |env, buffer, n| {
+                // A version file is tiny; ignore anything past that.
+                if body.len() < 65_536 {
+                    let mut chunk = vec![0i8; n as usize];
+                    env.get_byte_array_region(buffer, 0, &mut chunk)?;
+                    body.extend(chunk.into_iter().map(|b| b as u8));
+                }
+                Ok(())
+            })?;
+            Ok(Some(String::from_utf8_lossy(&body).into_owned()))
+        })
+    }
+
+    /// Downloads the APK to Downloads and opens Android's install prompt on it.
+    pub fn download_and_install(url: &str, name: &str) -> Result<()> {
+        const APK: &str = "application/vnd.android.package-archive";
+        with_java("download the update", |env, activity| {
+            let Some(input) = open(env, url)? else { return Ok(None) };
+            let Some((uri, output)) = create_download(env, activity, name, APK)? else { return Ok(None) };
+            drain(env, &input, |env, buffer, n| {
+                env.call_method(&output, "write", "([BII)V", &[JValue::Object(buffer), JValue::Int(0), JValue::Int(n)])?;
+                Ok(())
+            })?;
+            env.call_method(&output, "close", "()V", &[])?;
+
+            let action: JString = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+            let mime = env.new_string(APK)?;
+            env.call_method(
+                &intent,
+                "setDataAndType",
+                "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+                &[JValue::Object(&uri), JValue::Object(&mime)],
+            )?;
+            // FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK
+            env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0001)])?;
+            env.call_method(activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+            Ok(Some(()))
+        })
+    }
 }
+
+#[cfg(target_os = "android")]
+pub use android::{download_and_install, fetch_text, save_files};

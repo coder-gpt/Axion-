@@ -91,3 +91,18 @@ fn projects_survive_saving() {
     let back: Project = serde_json::from_str(&text).unwrap();
     assert_eq!(back.objects.len(), 4);
 }
+
+#[test]
+fn updates_only_offer_newer_builds() {
+    use crate::update::{is_newer, parse};
+    assert!(is_newer("0.1.2", "0.1.1"));
+    assert!(is_newer("0.2.0", "0.1.255"));
+    assert!(is_newer("0.1.10", "0.1.9"));
+    assert!(!is_newer("0.1.1", "0.1.1"));
+    assert!(!is_newer("0.1.0", "0.1.1"));
+    assert!(!is_newer("nonsense", "0.1.1"));
+    let r = parse(r#"{"version":"0.1.5","apk":"blend-rust.apk"}"#).unwrap();
+    assert_eq!(r.version, "0.1.5");
+    assert!(parse(r#"{"version":"0.1.5","apk":"https://elsewhere/x.apk"}"#).is_err());
+    assert!(parse("<html>404</html>").is_err());
+}
