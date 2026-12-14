@@ -11,8 +11,12 @@ crate-type = ["cdylib", "rlib"]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 eframe = { version = "0.34", default-features = false, features = ["default_fonts", "glow", "persistence", "x11", "wayland"] }
+
+# OpenGL isn't available to apps on iOS, so it draws through Metal.
+[target.'cfg(target_os = "ios")'.dependencies]
+eframe = { version = "0.34", default-features = false, features = ["default_fonts", "persistence", "wgpu"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.34", default-features = false, features = ["default_fonts", "glow", "persistence", "android-native-activity"] }

@@ -1,6 +1,6 @@
 # Blend-rust
 
-A small 3D modeling and sculpting app written in Rust. It runs on Android, desktop and in a browser.
+A small 3D modeling and sculpting app written in Rust. It runs on Android and iOS, and on desktop for development.
 
 - **Projects** on the start screen: create, open, duplicate, delete. They save automatically.
 - **Shapes:** Block, Ball, Cylinder, Wedge.
@@ -10,8 +10,8 @@ A small 3D modeling and sculpting app written in Rust. It runs on Android, deskt
 
 ## Run
 
-Android (10 or newer): install `blend-rust.apk` from the Pages site. Exports go to
-`Downloads/Blend-rust`.
+Downloads and documentation are on the [site](https://coder-gpt.github.io/Blend-rust/), built
+from `site/`.
 
 Desktop: `cargo run --release` (exports go to `exports/`).
 
@@ -30,11 +30,14 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
    `ANDROID_KEYSTORE_BASE64` (the contents of `keystore.txt`) and
    `ANDROID_KEYSTORE_PASSWORD` (the password you chose). Then delete `keystore.txt`.
 
-2. Run the **Release** workflow. It publishes the web app, `blend-rust.apk` and `api/version`.
+2. Run **Android release**. It publishes the site, `blend-rust.apk` and `api/version`.
    Installed apps check `api/version` on start and offer to install a newer build.
 3. Once, after the first run: **Settings > Pages > Deploy from a branch**, then `gh-pages` / `(root)`.
 
-Without the two secrets, or with *publish* unticked, the workflow only test-builds.
+**iOS release** publishes an unsigned `blend-rust.ipa` and `api/ios-version`; it needs no secrets.
+
+Each release is one patch above the published version. With *publish* unticked (or, on Android,
+without the two secrets) a workflow only test-builds.
 
 ## Icon
 

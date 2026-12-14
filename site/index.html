@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blend-rust documentation</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img src="icon.png" alt="">
+    <div><h1>Blend-rust</h1><span class="dim">3D modeling and sculpting on your phone, written in Rust.</span></div>
+  </div>
+  <nav>
+    <a href="#download">Download</a><a href="#start">Getting started</a><a href="#tools">Tools</a>
+    <a href="#roblox">Roblox export</a><a href="#notes">Release notes</a><a href="#about">About</a>
+  </nav>
+</header>
+<main>
+  <h2 id="download">Download</h2>
+  <div class="cards">
+    <div class="card">
+      <h3>Android</h3>
+      <p class="dim">Android 10 or newer. <span data-version="api/version">Not released yet.</span></p>
+      <p><a class="button" data-file="blend-rust.apk" data-check="api/version" href="blend-rust.apk">Download APK</a></p>
+      <small>Open the file and allow installing from your browser if asked. The app offers later updates itself.</small>
+    </div>
+    <div class="card">
+      <h3>iOS</h3>
+      <p class="dim">iOS 15 or newer. <span data-version="api/ios-version">Not released yet.</span></p>
+      <p><a class="button" data-check="api/ios-version" href="blend-rust.ipa">Download IPA</a></p>
+      <small>The IPA is unsigned. Install it with a sideloading tool such as AltStore or Sideloadly. There are no in-app updates on iOS.</small>
+    </div>
+  </div>
+
+  <h2 id="start">Getting started</h2>
+  <p>On the start screen pick <b>General</b> (one block), <b>Sculpting</b> (a ball, ready to sculpt), <b>Baseplate</b> or <b>Empty</b>. <b>Open...</b> lists your projects and <b>Recover Last Session</b> reopens the latest one. Projects save by themselves.</p>
+  <table>
+    <tr><th>To</th><th>Do this</th></tr>
+    <tr><td>Use the selected tool</td><td>Drag on an object</td></tr>
+    <tr><td>Orbit</td><td>Drag empty space</td></tr>
+    <tr><td>Zoom and pan</td><td>Pinch, or drag with two fingers</td></tr>
+    <tr><td>Look from a side</td><td>Tap an end of the axis ball</td></tr>
+    <tr><td>Rename</td><td>Open <b>Scene</b> and tap the name</td></tr>
+  </table>
+
+  <h2 id="tools">Tools</h2>
+  <p><b>Object Mode</b> has Select, Move, Rotate and Resize. Choose an axis at the bottom, or leave it on Free. <b>Snap</b> moves in half studs and turns in 15 degree steps.</p>
+  <p><b>Sculpt Mode</b> has these brushes, with sliders for size and strength, and a Mirror X switch.</p>
+  <table>
+    <tr><td>Draw</td><td>Raises the surface</td></tr>
+    <tr><td>Carve</td><td>Presses it in</td></tr>
+    <tr><td>Inflate</td><td>Swells it outwards</td></tr>
+    <tr><td>Smooth</td><td>Evens out bumps</td></tr>
+    <tr><td>Grab</td><td>Pulls an area where you drag</td></tr>
+  </table>
+
+  <h2 id="roblox">Roblox export</h2>
+  <p>Tap <b>Export</b>. On Android files go to <code>Downloads/Blend-rust</code>; on iOS, to Blend-rust's folder in the Files app. One unit is one stud.</p>
+  <ul>
+    <li><b>Unsculpted shapes:</b> export <code>.rbxmx</code>, then in Studio right-click Workspace and choose <i>Insert from File</i>.</li>
+    <li><b>Sculpted shapes:</b> a model file can't hold mesh data, so export <code>.obj</code> and use Studio's <i>3D Importer</i>.</li>
+    <li><code>.stl</code> is for 3D printing and <code>.glb</code> for other 3D programs.</li>
+  </ul>
+
+  <h2 id="notes">Release notes</h2>
+  <h3>Latest</h3>
+  <ul>
+    <li>Editor-style start screen and layout, with orange selection outlines.</li>
+    <li>Names are typed with the phone's keyboard.</li>
+    <li>New app icon, and in-app updates on Android.</li>
+    <li>First iOS build workflow.</li>
+  </ul>
+
+  <h2 id="about">About</h2>
+  <p>Blend-rust is an independent project built with <a href="https://github.com/emilk/egui">egui</a>. It is not affiliated with the Blender Foundation or Roblox. Ferris the crab is by Karen Rustad Tölva (public domain).</p>
+  <p><a href="https://github.com/coder-gpt/Blend-rust">Source code</a> (BSD 3-Clause)</p>
+</main>
+<footer>Deleting the app deletes the projects stored in it. Use Export, then Project backup, for a copy.</footer>
+<script>
+  // Show published versions, and grey out downloads that don't exist yet.
+  for (const link of document.querySelectorAll("[data-check]")) {
+    const path = link.dataset.check;
+    fetch(path + "?t=" + Date.now())
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(release => {
+        document.querySelector(`[data-version="${path}"]`).textContent = "Version " + release.version + ".";
+      })
+      .catch(() => link.setAttribute("aria-disabled", "true"));
+  }
+</script>
+</body>
+</html>

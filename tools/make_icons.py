@@ -51,3 +51,10 @@ placed(432, 0.60).save(res / "mipmap-xxxhdpi/ic_launcher_foreground.png")
 placed(192, 0.82, BACK).save(res / "mipmap-xxxhdpi/ic_launcher.png")
 placed(512, 0.82, BACK).save(root / "web/icon.png")
 (root / "assets/logo-96.rgba").write_bytes(placed(96, 1.0).tobytes())
+
+# iOS icons must be opaque.
+ios = root / "ios"
+ios.mkdir(exist_ok=True)
+for scale in (2, 3):
+    placed(60 * scale, 0.82, BACK).convert("RGB").save(ios / f"AppIcon60x60@{scale}x.png")
+placed(512, 0.82, BACK).save(root / "site/icon.png")

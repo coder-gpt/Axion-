@@ -1,4 +1,4 @@
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1100.0, 720.0]),
@@ -25,3 +25,15 @@ fn main() {
 
 #[cfg(target_os = "android")]
 fn main() {}
+
+#[cfg(target_os = "ios")]
+fn main() -> eframe::Result {
+    // Only the app's own folders are writable, and iOS never lets the event loop return.
+    let documents = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Documents"));
+    let options = eframe::NativeOptions {
+        persistence_path: documents.map(|d| d.join("projects.ron")),
+        run_and_return: false,
+        ..Default::default()
+    };
+    eframe::run_native(blend_rust::APP_NAME, options, blend_rust::creator())
+}

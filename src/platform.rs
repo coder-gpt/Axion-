@@ -3,12 +3,22 @@
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn save_files(files: &[(String, Vec<u8>)]) -> Result<String, String> {
-    let dir = std::env::current_dir().map_err(|e| e.to_string())?.join("exports");
+    // On iOS this is the folder the Files app shows for Blend-rust.
+    let base = if cfg!(target_os = "ios") {
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Documents")).ok_or("no home folder")?
+    } else {
+        std::env::current_dir().map_err(|e| e.to_string())?
+    };
+    let dir = base.join("exports");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (name, data) in files {
         std::fs::write(dir.join(name), data).map_err(|e| e.to_string())?;
     }
-    Ok(format!("Saved to {}", dir.display()))
+    if cfg!(target_os = "ios") {
+        Ok("Saved. Open Files, then On My iPhone > Blend-rust > exports.".into())
+    } else {
+        Ok(format!("Saved to {}", dir.display()))
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

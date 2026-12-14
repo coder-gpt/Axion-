@@ -1,0 +1,73 @@
+name: iOS release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Put the IPA on the site
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Set version
+        run: |
+          version=$(tools/next-version.sh api/ios-version 0.1.0)
+          sed -i '' "s/^version = .*/version = \"$version\"/" Cargo.toml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: cargo test
+
+      - name: Build
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: cargo build --release --bin blend-rust --target aarch64-apple-ios
+
+      # Unsigned: sideloading tools sign it with the installer's own Apple ID.
+      - name: Package IPA
+        run: |
+          app=Payload/Blend-rust.app
+          mkdir -p "$app" site-out/api
+          cp target/aarch64-apple-ios/release/blend-rust "$app/"
+          cp ios/*.png "$app/"
+          sed "s/VERSION/$VERSION/g" ios/Info.plist > "$app/Info.plist"
+          plutil -lint "$app/Info.plist"
+          zip -qry site-out/blend-rust.ipa Payload
+          printf '{"version":"%s","ipa":"blend-rust.ipa"}\n' "$VERSION" > site-out/api/ios-version
+          cp -r site/. site-out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-site
+          path: site-out
+          include-hidden-files: true
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-site
+          path: ${{ runner.temp }}/site
+      - name: Push the site to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/publish.sh "$RUNNER_TEMP/site"
