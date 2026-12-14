@@ -3,8 +3,6 @@ on: workflow_dispatch
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: release
@@ -47,15 +45,11 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Find the Pages address
-        id: pages
-        if: steps.key.outputs.publish == 'true'
-        uses: actions/configure-pages@v5
-
       - name: Build APK
         env:
-          BLEND_UPDATE_URL: ${{ steps.pages.outputs.base_url }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          export BLEND_UPDATE_URL="https://$GITHUB_REPOSITORY_OWNER.github.io/$REPO_NAME"
           cargo install cargo-apk --version 0.10.0 --locked
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/release.keystore"
@@ -68,24 +62,43 @@ jobs:
           mkdir -p dist/api
           cp target/release/apk/blend-rust.apk dist/
           printf '{"version":"%s","apk":"blend-rust.apk"}\n' "$VERSION" > dist/api/version
+          touch dist/.nojekyll
 
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/release.keystore"
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@v4
         if: steps.key.outputs.publish == 'true'
         with:
+          name: site
           path: dist
+          include-hidden-files: true
 
-  # A separate job, so a failed deploy can be re-run without rebuilding.
-  deploy:
+  # A separate job, so only this small step can write to the repository.
+  publish:
     needs: build
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: write
+      pages: write
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+      # One fresh commit each time, so old APKs don't pile up in history.
+      - name: Push the site to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd site
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Publish build $GITHUB_RUN_NUMBER"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" gh-pages
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" ||
+            echo "::warning::Pages is not set to the gh-pages branch yet. Set it under Settings > Pages."

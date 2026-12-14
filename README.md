@@ -19,8 +19,7 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
 
 ## Releasing
 
-1. Set **Settings > Pages > Source** to *GitHub Actions* (once).
-2. Create a signing key (once), for example in Termux, and keep a private backup of it:
+1. Create a signing key (once), for example in Termux, and keep a private backup of it:
 
        pkg install openjdk-17 gh
        keytool -genkeypair -keystore blend-rust.keystore -alias androiddebugkey \
@@ -29,8 +28,9 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
        base64 -w0 blend-rust.keystore | gh secret set ANDROID_KEYSTORE_BASE64 -R coder-gpt/Blend-rust
        gh secret set ANDROID_KEYSTORE_PASSWORD -R coder-gpt/Blend-rust
 
-3. Run the **Release** workflow. It publishes the web app, `blend-rust.apk` and `api/version`.
+2. Run the **Release** workflow. It publishes the web app, `blend-rust.apk` and `api/version`.
    Installed apps check `api/version` on start and offer to install a newer build.
+3. Once, after the first run: **Settings > Pages > Deploy from a branch**, then `gh-pages` / `(root)`.
 
 Without the two secrets the workflow only test-builds and publishes nothing.
 
