@@ -1,0 +1,244 @@
+//! Orbit camera, a small software rasterizer and ray picking.
+//! Running on the CPU keeps it identical on desktop and in phone browsers.
+
+use crate::math::{v3, V3};
+use crate::mesh::Mesh;
+use crate::sculpt::normals;
+use eframe::egui::{Color32, ColorImage, Pos2, Rect};
+
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub target: V3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Camera { target: v3(0.0, 2.0, 0.0), yaw: 0.7, pitch: 0.5, distance: 22.0 }
+    }
+}
+
+const NEAR: f32 = 0.1;
+
+/// A camera fixed to one viewport rectangle.
+#[derive(Clone, Copy)]
+pub struct View {
+    pub eye: V3,
+    pub forward: V3,
+    pub right: V3,
+    pub up: V3,
+    focal: f32,
+    center: Pos2,
+}
+
+impl Camera {
+    pub fn view(&self, rect: Rect) -> View {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        let back = v3(sy * cp, sp, cy * cp);
+        let right = v3(cy, 0.0, -sy);
+        View {
+            eye: self.target + back * self.distance,
+            forward: -back,
+            right,
+            up: back.cross(right),
+            focal: rect.width().min(rect.height()) * 1.2,
+            center: rect.center(),
+        }
+    }
+}
+
+impl View {
+    fn to_camera(&self, p: V3) -> V3 {
+        let d = p - self.eye;
+        v3(d.dot(self.right), d.dot(self.up), d.dot(self.forward))
+    }
+
+    fn screen(&self, c: V3) -> Pos2 {
+        Pos2::new(
+            self.center.x + c.x * self.focal / c.z,
+            self.center.y - c.y * self.focal / c.z,
+        )
+    }
+
+    pub fn project(&self, p: V3) -> Option<Pos2> {
+        let c = self.to_camera(p);
+        (c.z > NEAR).then(|| self.screen(c))
+    }
+
+    pub fn ray(&self, at: Pos2) -> V3 {
+        let x = (at.x - self.center.x) / self.focal;
+        let y = (self.center.y - at.y) / self.focal;
+        (self.forward + self.right * x + self.up * y).norm()
+    }
+
+    /// World units covered by one screen point at the depth of `p`.
+    pub fn units_per_point(&self, p: V3) -> f32 {
+        self.to_camera(p).z.max(NEAR) / self.focal
+    }
+}
+
+pub struct Hit {
+    pub object: usize,
+    pub point: V3,
+    pub normal: V3,
+}
+
+/// Nearest triangle under the ray.
+pub fn pick(meshes: &[Mesh], origin: V3, dir: V3) -> Option<Hit> {
+    let mut best: Option<(f32, Hit)> = None;
+    for (object, m) in meshes.iter().enumerate() {
+        for t in &m.tris {
+            let [a, b, c] = t.map(|i| m.verts[i as usize]);
+            let (e1, e2) = (b - a, c - a);
+            let p = dir.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let s = origin - a;
+            let u = s.dot(p) / det;
+            let q = s.cross(e1);
+            let v = dir.dot(q) / det;
+            let dist = e2.dot(q) / det;
+            if u < 0.0 || v < 0.0 || u + v > 1.0 || dist <= NEAR {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(d, _)| dist < *d) {
+                let mut normal = e1.cross(e2).norm();
+                if normal.dot(dir) > 0.0 {
+                    normal = -normal;
+                }
+                best = Some((dist, Hit { object, point: origin + dir * dist, normal }));
+            }
+        }
+    }
+    best.map(|(_, h)| h)
+}
+
+pub struct Canvas {
+    pub image: ColorImage,
+    depth: Vec<f32>,
+    /// Pixels per screen point.
+    scale: f32,
+    origin: Pos2,
+}
+
+impl Canvas {
+    pub fn new(rect: Rect, scale: f32) -> Self {
+        let w = ((rect.width() * scale) as usize).max(1);
+        let h = ((rect.height() * scale) as usize).max(1);
+        Canvas {
+            image: ColorImage::filled([w, h], Color32::from_rgb(30, 32, 38)),
+            depth: vec![0.0; w * h],
+            scale,
+            origin: rect.min,
+        }
+    }
+
+    /// Depth is stored as 1/z, so larger means closer.
+    fn pixel(&mut self, x: usize, y: usize, inv_z: f32, color: Color32) {
+        let i = y * self.image.size[0] + x;
+        if inv_z > self.depth[i] {
+            self.depth[i] = inv_z;
+            self.image.pixels[i] = color;
+        }
+    }
+
+    fn triangle(&mut self, p: [(f32, f32, f32); 3], color: Color32) {
+        let [w, h] = self.image.size;
+        let edge = |a: (f32, f32, f32), b: (f32, f32, f32), x: f32, y: f32| {
+            (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)
+        };
+        let area = edge(p[0], p[1], p[2].0, p[2].1);
+        if area.abs() < 1e-8 {
+            return;
+        }
+        let low_x = p[0].0.min(p[1].0).min(p[2].0).floor().max(0.0) as usize;
+        let low_y = p[0].1.min(p[1].1).min(p[2].1).floor().max(0.0) as usize;
+        let high_x = (p[0].0.max(p[1].0).max(p[2].0).ceil().max(0.0) as usize).min(w);
+        let high_y = (p[0].1.max(p[1].1).max(p[2].1).ceil().max(0.0) as usize).min(h);
+        for y in low_y..high_y {
+            for x in low_x..high_x {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let w0 = edge(p[1], p[2], fx, fy) / area;
+                let w1 = edge(p[2], p[0], fx, fy) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    self.pixel(x, y, w0 * p[0].2 + w1 * p[1].2 + w2 * p[2].2, color);
+                }
+            }
+        }
+    }
+
+    fn to_pixel(&self, view: &View, c: V3) -> (f32, f32, f32) {
+        let s = view.screen(c);
+        ((s.x - self.origin.x) * self.scale, (s.y - self.origin.y) * self.scale, 1.0 / c.z)
+    }
+
+    pub fn mesh(&mut self, view: &View, m: &Mesh, color: [u8; 3], selected: bool) {
+        let smooth = normals(&m.verts, &m.tris);
+        let cam: Vec<V3> = m.verts.iter().map(|&v| view.to_camera(v)).collect();
+        let light = v3(0.4, 0.8, 0.45).norm();
+        for t in &m.tris {
+            let idx = t.map(|i| i as usize);
+            let [a, b, c] = idx.map(|i| m.verts[i]);
+            let face = (b - a).cross(c - a).norm();
+            // Soft edges stay smooth, sharp edges stay crisp.
+            let mut n = V3::default();
+            for i in idx {
+                n = n + if smooth[i].dot(face) > 0.8 { smooth[i] } else { face };
+            }
+            let n = n.norm();
+            let lit = 0.35 + 0.65 * n.dot(light).max(0.0) + 0.1 * n.dot(-view.forward).max(0.0);
+            let mut rgb = color.map(|c| (c as f32 * lit).min(255.0));
+            if selected {
+                rgb = [rgb[0] * 0.75 + 20.0, rgb[1] * 0.75 + 45.0, rgb[2] * 0.75 + 70.0];
+            }
+            let shade = Color32::from_rgb(rgb[0] as u8, rgb[1] as u8, rgb[2] as u8);
+
+            // Clip against the near plane, then fill the resulting fan.
+            let tri = idx.map(|i| cam[i]);
+            let mut poly: Vec<V3> = Vec::with_capacity(4);
+            for k in 0..3 {
+                let (p, q) = (tri[k], tri[(k + 1) % 3]);
+                if p.z > NEAR {
+                    poly.push(p);
+                }
+                if (p.z > NEAR) != (q.z > NEAR) {
+                    poly.push(p + (q - p) * ((NEAR - p.z) / (q.z - p.z)));
+                }
+            }
+            for k in 1..poly.len().saturating_sub(1) {
+                let pts = [poly[0], poly[k], poly[k + 1]].map(|c| self.to_pixel(view, c));
+                self.triangle(pts, shade);
+            }
+        }
+    }
+
+    /// Floor line that objects can hide.
+    pub fn line(&mut self, view: &View, a: V3, b: V3, color: Color32) {
+        let (mut a, mut b) = (view.to_camera(a), view.to_camera(b));
+        if a.z <= NEAR && b.z <= NEAR {
+            return;
+        }
+        if a.z <= NEAR {
+            a = a + (b - a) * ((NEAR - a.z) / (b.z - a.z));
+        }
+        if b.z <= NEAR {
+            b = b + (a - b) * ((NEAR - b.z) / (a.z - b.z));
+        }
+        let (p, q) = (self.to_pixel(view, a), self.to_pixel(view, b));
+        let steps = (q.0 - p.0).abs().max((q.1 - p.1).abs()).ceil().clamp(1.0, 4000.0) as usize;
+        let [w, h] = self.image.size;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let (x, y) = (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+            if x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h {
+                self.pixel(x as usize, y as usize, p.2 + (q.2 - p.2) * t, color);
+            }
+        }
+    }
+}
