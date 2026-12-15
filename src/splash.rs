@@ -8,7 +8,7 @@ use crate::theme;
 use crate::update;
 use eframe::egui::{self, Color32, Sense, Vec2};
 
-const REPOSITORY: &str = "https://github.com/coder-gpt/Blend-rust";
+const REPOSITORY: &str = "https://github.com/coder-gpt/Axion-";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {

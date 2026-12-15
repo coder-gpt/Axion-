@@ -14,7 +14,7 @@ A 3D modeling, sculpting and animation app written in Rust. It runs on Android a
 
 ## Run
 
-Downloads and documentation are on the [site](https://coder-gpt.github.io/Blend-rust/), built
+Downloads and documentation are on the [site](https://coder-gpt.github.io/Axion-/), built
 from `site/`.
 
 Desktop: `cargo run --release` (exports go to `exports/`).

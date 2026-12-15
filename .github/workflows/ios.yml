@@ -38,7 +38,7 @@ jobs:
       # Unsigned: sideloading tools sign it with the installer's own Apple ID.
       - name: Package IPA
         run: |
-          app=Payload/Blend-rust.app
+          app=Payload/Axion.app
           mkdir -p "$app" site-out/api
           cp target/aarch64-apple-ios/release/blend-rust "$app/"
           cp ios/*.png "$app/"
