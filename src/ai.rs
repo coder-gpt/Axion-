@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 pub const SERVER: &str = match option_env!("BLEND_MCP_URL") {
     Some(url) => url,
-    None => "https://axion-rust-mcp.axion.workers.dev",
+    None => "https://axion-rust-mcp.axmcp.workers.dev",
 };
 const PAUSE: Duration = Duration::from_millis(1000);
 const AFTER_ERROR: Duration = Duration::from_secs(5);
