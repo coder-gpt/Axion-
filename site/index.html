@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body id="top">
   <!-- Vibrant ambient background glow -->
   <div class="bg-glow" aria-hidden="true"></div>
 
@@ -161,11 +161,45 @@
   </main>
 
   <footer>
-    <div class="footer-box">
+    <div class="foot-card">
+      <div class="foot-top">
+        <div class="foot-brand">
+          <img class="foot-logo" src="icon.png" alt="">
+          <div>
+            <div class="foot-name">Axion<sup class="tm">™</sup></div>
+            <p>3D modeling, sculpting and animation on your phone. Written in Rust.</p>
+          </div>
+        </div>
+        <div class="foot-cols">
+          <div>
+            <h4>Get Axion</h4>
+            <a href="#download">Download</a>
+            <a href="#start">Getting started</a>
+            <a href="#notes">Release notes</a>
+          </div>
+          <div>
+            <h4>Learn</h4>
+            <a href="#tools">Tools</a>
+            <a href="#animate">Animation</a>
+            <a href="#roblox">Roblox export</a>
+            <a href="#ai">AI control</a>
+          </div>
+          <div>
+            <h4>Project</h4>
+            <a href="https://github.com/coder-gpt/Blend-rust">Source code</a>
+            <a href="https://github.com/coder-gpt/Blend-rust/blob/main/LICENSE">License (GPL-3.0)</a>
+            <a href="#about">Credits</a>
+          </div>
+        </div>
+      </div>
       <img class="wordmark" src="axion-wordmark.jpg" alt="Axion">
-      Deleting the app deletes the projects stored in it. Use <b>Export</b>, then <b>Project backup</b>, for a copy.
+      <p class="foot-note"><b>Heads up:</b> deleting the app deletes the projects stored in it. Use <b>Export</b>, then <b>Project backup</b>, for a copy.</p>
+      <div class="foot-bottom">
+        <span>© 2026 Axion Corporation. All rights reserved.</span>
+        <span>Axion™ &middot; Built with Rust 🦀 &middot; Not affiliated with Roblox or Blender</span>
+        <a href="#top" class="to-top">Back to top &uarr;</a>
+      </div>
     </div>
-    <p class="copyright">© 2026 Axion Corporation. Axion™</p>
   </footer>
 
   <script>

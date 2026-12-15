@@ -452,20 +452,82 @@ code {
 }
 
 /* Footer */
-footer {
-  padding-top: 36px;
-  padding-bottom: 48px;
+footer { padding-top: 48px; padding-bottom: 56px; }
+
+.foot-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--surface), #15151d);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 28px 24px 18px;
+}
+.foot-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--rust), var(--amber), var(--pink), var(--cyan));
+}
+.foot-top { display: grid; gap: 28px; }
+@media (min-width: 760px) { .foot-top { grid-template-columns: 1.2fr 2fr; } }
+
+.foot-brand { display: flex; gap: 14px; align-items: flex-start; }
+.foot-logo { width: 52px; height: 52px; border-radius: 14px; flex: none; }
+.foot-name { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; }
+.foot-brand p { margin: 4px 0 0; color: var(--dim); font-size: 0.92rem; line-height: 1.5; }
+
+.foot-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.foot-cols h4 {
+  margin: 0 0 10px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+}
+.foot-cols a {
+  display: block;
+  padding: 5px 0;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.92rem;
+  opacity: 0.85;
+}
+.foot-cols a:hover { color: var(--amber); opacity: 1; }
+
+.wordmark {
+  display: block;
+  width: min(300px, 70%);
+  margin: 26px auto 18px;
+  border-radius: 18px;
+  box-shadow: 0 0 60px rgba(255, 85, 0, 0.18);
 }
 
-.footer-box {
+.foot-note {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 12px;
   background: rgba(255, 183, 3, 0.08);
   border: 1px solid rgba(255, 183, 3, 0.25);
   color: #e2d5b5;
-  padding: 14px 18px;
-  border-radius: 12px;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
+.foot-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 0.82rem;
+}
+.to-top { color: var(--text); text-decoration: none; font-weight: 600; }
+.to-top:hover { color: var(--amber); }
+
 .tm { font-size: 0.4em; vertical-align: super; margin-left: 2px; color: var(--dim); -webkit-text-fill-color: var(--dim); }
-.wordmark { display: block; width: min(320px, 80%); margin: 0 auto 14px; border-radius: 16px; }
-.copyright { text-align: center; color: var(--dim); font-size: 13px; margin: 14px 0 0; }
+
+html, body { overflow-x: clip; }
