@@ -18,14 +18,23 @@ public final class Keyboard {
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                // A title starting with "#" asks for a big, multi-line box (for scripts).
+                final boolean multi = title.startsWith("#");
                 final EditText box = new EditText(activity);
-                box.setSingleLine();
-                box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+                if (multi) {
+                    box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                    box.setMinLines(8);
+                    box.setGravity(android.view.Gravity.TOP);
+                } else {
+                    box.setSingleLine();
+                    box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+                }
                 box.setText(initial);
                 box.setSelection(box.getText().length());
 
                 AlertDialog dialog = new AlertDialog.Builder(activity)
-                        .setTitle(title)
+                        .setTitle(multi ? title.substring(1) : title)
                         .setView(box)
                         .setPositiveButton("OK", new DialogInterface.OnClickListener() {
                             @Override

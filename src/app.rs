@@ -2,6 +2,7 @@
 
 use crate::ai::Ai;
 use crate::animate::{self, Clock, Request};
+use crate::physics::Sim;
 use crate::export::{export, Format};
 use crate::icons::{icon_button, Icon};
 use crate::keyboard::name_field;
@@ -9,7 +10,7 @@ use crate::math::{v3, V3};
 use crate::mesh::{Mesh, Shape};
 use crate::platform;
 use crate::render::{pick, Camera, Canvas, Hit, View};
-use crate::scene::{Library, Object, Project, Template};
+use crate::scene::{Component, Effect, Library, Material, Object, Project, Template};
 use crate::sculpt::{self, Brush};
 use crate::splash::Page;
 use crate::theme;
@@ -89,6 +90,8 @@ pub struct Editor {
     /// Animate mode: the timeline is open and edits become keyframes.
     animate: bool,
     clock: Clock,
+    /// Running physics preview. Objects change while it runs; Reset puts them back.
+    sim: Option<Sim>,
 }
 
 impl Editor {
@@ -111,6 +114,7 @@ impl Editor {
             show_ai: false,
             animate: false,
             clock: Clock::default(),
+            sim: None,
         }
     }
 
@@ -308,6 +312,7 @@ impl App {
         let wide = ui.available_width() > 800.0;
         let mut leave = false;
         let mut key_request = None;
+        let mut sim_end = None;
         let bar = || egui::Frame::new().fill(theme::SURFACE).inner_margin(8);
 
         egui::Panel::top("top").frame(bar()).show_inside(ui, |ui| {
@@ -367,6 +372,18 @@ impl App {
         });
 
         egui::Panel::bottom("tools").frame(bar()).show_inside(ui, |ui| {
+            if ed.sim.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Simulating").strong().color(theme::RUST));
+                    if ui.button("Keep result").clicked() {
+                        sim_end = Some(true);
+                    }
+                    if ui.button("Reset").clicked() {
+                        sim_end = Some(false);
+                    }
+                });
+                ui.separator();
+            }
             if ed.animate {
                 key_request = animate::timeline(ui, &mut ed.clock, project, ed.selected);
                 ui.separator();
@@ -401,6 +418,18 @@ impl App {
                 });
             }
         });
+
+        if let Some(keep) = sim_end {
+            if let Some(sim) = ed.sim.take() {
+                if keep {
+                    let end = std::mem::replace(&mut project.objects, sim.saved().to_vec());
+                    ed.checkpoint(project);
+                    project.objects = end;
+                } else {
+                    project.objects = sim.saved().to_vec();
+                }
+            }
+        }
 
         if let Some(request) = key_request {
             ed.checkpoint(project);
@@ -446,6 +475,14 @@ impl App {
             }
         }
 
+        let holding = ed.transforming();
+        if let Some(sim) = ed.sim.as_mut() {
+            if !holding {
+                sim.step(&mut project.objects, ui.input(|i| i.stable_dt));
+            }
+            ui.ctx().request_repaint();
+        }
+
         let viewport_rect = ui.available_rect_before_wrap();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -463,6 +500,17 @@ impl App {
                 }
                 if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("Redo").min_size(size)).clicked() {
                     ed.step_history(project, true);
+                }
+                let running = ed.sim.is_some();
+                if ui.add(egui::Button::new(if running { "Reset" } else { "Sim" }).min_size(size)).on_hover_text("Physics preview").clicked() {
+                    if running {
+                        if let Some(sim) = ed.sim.take() {
+                            project.objects = sim.saved().to_vec();
+                        }
+                    } else {
+                        ed.sim = Some(Sim::start(&project.objects));
+                        ed.clock.playing = false;
+                    }
                 }
                 if !wide {
                     ui.add(egui::Button::new("Scene").min_size(size).selected(ed.show_panel))
@@ -622,6 +670,12 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             ui.label("Color");
             track(ui.color_edit_button_srgb(&mut o.color));
         });
+        physics_section(ui, o, &mut track);
+        let structural = components_section(ui, o, &mut track);
+        if structural {
+            edited = true;
+            began = true;
+        }
 
         if edited && ed.animate && transform_changed(&project.objects[i], &before[i]) {
             let t = ed.clock.time;
@@ -639,6 +693,97 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
         }
 
     });
+}
+
+fn physics_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(egui::Response)) {
+    ui.separator();
+    ui.strong("Physics");
+    ui.horizontal_wrapped(|ui| {
+        track(ui.checkbox(&mut o.anchored, "Anchored"));
+        track(ui.checkbox(&mut o.collide, "Collides"));
+    });
+    egui::ComboBox::from_label("Material").selected_text(o.material.name()).show_ui(ui, |ui| {
+        for m in Material::ALL {
+            track(ui.selectable_value(&mut o.material, m, m.name()));
+        }
+    });
+    track(ui.add(egui::Slider::new(&mut o.transparency, 0.0..=1.0).text("See-through")));
+    track(ui.add(egui::Slider::new(&mut o.bounce, 0.0..=1.0).text("Bounce")));
+    track(ui.add(egui::Slider::new(&mut o.friction, 0.0..=1.0).text("Friction")));
+    if !o.anchored {
+        ui.weak("Not anchored: press Sim to watch it fall.");
+    }
+}
+
+/// Lights, sounds, effects and scripts on the object. Returns true if one was added or removed.
+fn components_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(egui::Response)) -> bool {
+    let mut structural = false;
+    ui.separator();
+    ui.strong("Components");
+    let mut remove = None;
+    for (n, c) in o.components.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(c.label()).color(theme::RUST).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(n);
+                }
+            });
+        });
+        match c {
+            Component::Light { spot, color, brightness, range } => {
+                track(ui.checkbox(spot, "Spot light"));
+                ui.horizontal(|ui| {
+                    ui.label("Color");
+                    track(ui.color_edit_button_srgb(color));
+                });
+                track(ui.add(egui::Slider::new(brightness, 0.0..=10.0).text("Brightness")));
+                track(ui.add(egui::Slider::new(range, 4.0..=60.0).text("Range")));
+            }
+            Component::Sound { id, volume, looped } => {
+                track(name_field(ui, id, "Sound ID (numbers)"));
+                track(ui.add(egui::Slider::new(volume, 0.0..=2.0).text("Volume")));
+                track(ui.checkbox(looped, "Loop"));
+            }
+            Component::Effect(e) => {
+                ui.horizontal_wrapped(|ui| {
+                    for v in Effect::ALL {
+                        track(ui.selectable_value(e, v, v.name()));
+                    }
+                });
+            }
+            Component::Script { name, source } => {
+                track(name_field(ui, name, "Script name"));
+                track(crate::keyboard::text_area(ui, source, "Script source"));
+            }
+        }
+        ui.add_space(4.0);
+    }
+    if let Some(n) = remove {
+        o.components.remove(n);
+        structural = true;
+    }
+    ui.menu_button("+ Add component", |ui| {
+        let spot = Component::Light { spot: true, color: [255, 255, 255], brightness: 3.0, range: 30.0 };
+        let choices = [
+            ("Point light", Component::light()),
+            ("Spot light", spot),
+            ("Sound", Component::sound()),
+            ("Fire", Component::Effect(Effect::Fire)),
+            ("Smoke", Component::Effect(Effect::Smoke)),
+            ("Sparkles", Component::Effect(Effect::Sparkles)),
+            ("Particles", Component::Effect(Effect::Particles)),
+            ("Script", Component::script()),
+        ];
+        for (label, component) in choices {
+            if ui.button(label).clicked() {
+                o.components.push(component);
+                structural = true;
+                ui.close();
+            }
+        }
+    });
+    structural
 }
 
 fn world_meshes(project: &Project, library: &Library) -> Vec<Mesh> {
@@ -668,7 +813,7 @@ fn viewport(
         canvas.line(&view, v3(-32.0, 0.0, s), v3(32.0, 0.0, s), color(AXIS_COLORS[0].2));
     }
     for (i, (o, m)) in project.objects.iter().zip(&meshes).enumerate() {
-        canvas.mesh(&view, m, o.color, ed.selected == Some(i));
+        canvas.mesh(&view, m, shown_color(o), ed.selected == Some(i));
     }
     canvas.outline(ORANGE);
     let image = canvas.image;
@@ -909,6 +1054,17 @@ fn interact(
         }
         ed.drag = None;
     }
+}
+
+/// Colour as drawn: see-through objects fade towards the background, neon ones glow.
+fn shown_color(o: &Object) -> [u8; 3] {
+    let mix = |c: u8, to: f32, k: f32| (c as f32 + (to - c as f32) * k).clamp(0.0, 255.0) as u8;
+    let mut c = o.color;
+    if o.material == Material::Neon {
+        c = c.map(|v| mix(v, 255.0, 0.35));
+    }
+    let fade = o.transparency.clamp(0.0, 1.0) * 0.8;
+    c.map(|v| mix(v, 70.0, fade))
 }
 
 fn transform_changed(a: &Object, b: &Object) -> bool {

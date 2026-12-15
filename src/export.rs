@@ -2,7 +2,7 @@
 
 use crate::math::{v3, M3, V3};
 use crate::mesh::{Mesh, Shape};
-use crate::scene::{file_stem, Library, Object, Project};
+use crate::scene::{file_stem, Component, Effect, Library, Object, Project};
 use serde_json::json;
 use std::fmt::Write;
 
@@ -128,7 +128,16 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -
         };
 
         let _ = write!(out, "<Item class=\"{class}\" referent=\"RBX{}\">\n<Properties>", i + 1);
-        let _ = write!(out, "<string name=\"Name\">{}</string><bool name=\"Anchored\">true</bool>", xml(&o.name));
+        let _ = write!(out, "<string name=\"Name\">{}</string><bool name=\"Anchored\">{}</bool><bool name=\"CanCollide\">{}</bool>", xml(&o.name), o.anchored, o.collide);
+        let _ = write!(out, "<float name=\"Transparency\">{}</float><token name=\"Material\">{}</token>", o.transparency.clamp(0.0, 1.0), o.material.token());
+        if (o.bounce - 0.3).abs() > 1e-3 || (o.friction - 0.5).abs() > 1e-3 {
+            let _ = write!(
+                out,
+                "<PhysicalProperties name=\"CustomPhysicalProperties\"><CustomPhysics>true</CustomPhysics><Density>0.7</Density><Friction>{}</Friction><Elasticity>{}</Elasticity><FrictionWeight>1</FrictionWeight><ElasticityWeight>1</ElasticityWeight></PhysicalProperties>",
+                o.friction.clamp(0.0, 2.0),
+                o.bounce.clamp(0.0, 1.0)
+            );
+        }
         if let Some(t) = token {
             let _ = write!(out, "<token name=\"shape\">{t}</token>");
         }
@@ -146,6 +155,7 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -
         let [r, g, b] = o.color;
         let packed = 0xFF00_0000u32 | (r as u32) << 16 | (g as u32) << 8 | b as u32;
         let _ = write!(out, "</CoordinateFrame><Color3uint8 name=\"Color3uint8\">{packed}</Color3uint8></Properties>\n");
+        write_components(&mut out, o, i);
         if sphere_mesh {
             let _ = write!(
                 out,
@@ -161,6 +171,69 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -
     }
     out.push_str("</Item>\n</roblox>\n");
     out
+}
+
+fn color3(out: &mut String, name: &str, c: [u8; 3]) {
+    let f = |v: u8| (v as f32 / 255.0 * 1000.0).round() / 1000.0;
+    let _ = write!(out, "<Color3 name=\"{name}\"><R>{}</R><G>{}</G><B>{}</B></Color3>", f(c[0]), f(c[1]), f(c[2]));
+}
+
+/// A CDATA section that can hold any text, including "]]>".
+fn cdata(s: &str) -> String {
+    format!("<![CDATA[{}]]>", s.replace("]]>", "]]]]><![CDATA[>"))
+}
+
+/// Lights, sounds, effects and scripts become children of the part.
+fn write_components(out: &mut String, o: &Object, i: usize) {
+    for (j, c) in o.components.iter().enumerate() {
+        let referent = format!("RBXC{i}_{j}");
+        match c {
+            Component::Light { spot, color, brightness, range } => {
+                let class = if *spot { "SpotLight" } else { "PointLight" };
+                let _ = write!(out, "<Item class=\"{class}\" referent=\"{referent}\"><Properties>");
+                color3(out, "Color", *color);
+                let _ = write!(
+                    out,
+                    "<float name=\"Brightness\">{}</float><float name=\"Range\">{}</float>",
+                    brightness.clamp(0.0, 20.0),
+                    range.clamp(0.0, 60.0)
+                );
+                out.push_str("</Properties></Item>\n");
+            }
+            Component::Sound { id, volume, looped } => {
+                let id = id.trim();
+                let url = if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+                    format!("rbxassetid://{id}")
+                } else {
+                    id.to_string()
+                };
+                let _ = write!(
+                    out,
+                    "<Item class=\"Sound\" referent=\"{referent}\"><Properties><string name=\"Name\">Sound</string><Content name=\"SoundId\"><url>{}</url></Content><float name=\"Volume\">{}</float><bool name=\"Looped\">{}</bool><bool name=\"Playing\">true</bool></Properties></Item>\n",
+                    xml(&url),
+                    volume.clamp(0.0, 10.0),
+                    looped
+                );
+            }
+            Component::Effect(e) => {
+                let class = match e {
+                    Effect::Fire => "Fire",
+                    Effect::Smoke => "Smoke",
+                    Effect::Sparkles => "Sparkles",
+                    Effect::Particles => "ParticleEmitter",
+                };
+                let _ = write!(out, "<Item class=\"{class}\" referent=\"{referent}\"><Properties></Properties></Item>\n");
+            }
+            Component::Script { name, source } => {
+                let _ = write!(
+                    out,
+                    "<Item class=\"Script\" referent=\"{referent}\"><Properties><string name=\"Name\">{}</string><ProtectedString name=\"Source\">{}</ProtectedString></Properties></Item>\n",
+                    xml(name),
+                    cdata(source)
+                );
+            }
+        }
+    }
 }
 
 /// Size as Roblox sees it: its cylinders run along X and are round.

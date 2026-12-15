@@ -28,6 +28,149 @@ pub struct Object {
     /// Animation keyframes, sorted by time. Empty when the object isn't animated.
     #[serde(default)]
     pub keys: Vec<Key>,
+    /// Anchored objects stay put; the others fall when simulating and in Roblox.
+    #[serde(default = "yes")]
+    pub anchored: bool,
+    #[serde(default = "yes")]
+    pub collide: bool,
+    #[serde(default)]
+    pub material: Material,
+    /// 0 is solid, 1 is invisible.
+    #[serde(default)]
+    pub transparency: f32,
+    #[serde(default = "default_bounce")]
+    pub bounce: f32,
+    #[serde(default = "default_friction")]
+    pub friction: f32,
+    #[serde(default)]
+    pub components: Vec<Component>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Material {
+    #[default]
+    Plastic,
+    SmoothPlastic,
+    Neon,
+    Wood,
+    Concrete,
+    Brick,
+    Metal,
+    Grass,
+    Ice,
+    Glass,
+}
+
+impl Material {
+    pub const ALL: [Material; 10] = [
+        Material::Plastic,
+        Material::SmoothPlastic,
+        Material::Neon,
+        Material::Wood,
+        Material::Concrete,
+        Material::Brick,
+        Material::Metal,
+        Material::Grass,
+        Material::Ice,
+        Material::Glass,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Material::Plastic => "Plastic",
+            Material::SmoothPlastic => "Smooth plastic",
+            Material::Neon => "Neon",
+            Material::Wood => "Wood",
+            Material::Concrete => "Concrete",
+            Material::Brick => "Brick",
+            Material::Metal => "Metal",
+            Material::Grass => "Grass",
+            Material::Ice => "Ice",
+            Material::Glass => "Glass",
+        }
+    }
+
+    /// Roblox's Enum.Material value.
+    pub fn token(self) -> u32 {
+        match self {
+            Material::Plastic => 256,
+            Material::SmoothPlastic => 272,
+            Material::Neon => 288,
+            Material::Wood => 512,
+            Material::Concrete => 816,
+            Material::Brick => 848,
+            Material::Metal => 1088,
+            Material::Grass => 1280,
+            Material::Ice => 1536,
+            Material::Glass => 1568,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Effect {
+    Fire,
+    Smoke,
+    Sparkles,
+    Particles,
+}
+
+impl Effect {
+    pub const ALL: [Effect; 4] = [Effect::Fire, Effect::Smoke, Effect::Sparkles, Effect::Particles];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Effect::Fire => "Fire",
+            Effect::Smoke => "Smoke",
+            Effect::Sparkles => "Sparkles",
+            Effect::Particles => "Particles",
+        }
+    }
+}
+
+/// Extra behaviour attached to an object. All of these become children of the Roblox part.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Component {
+    Light { spot: bool, color: [u8; 3], brightness: f32, range: f32 },
+    Sound { id: String, volume: f32, looped: bool },
+    Effect(Effect),
+    Script { name: String, source: String },
+}
+
+impl Component {
+    pub fn light() -> Self {
+        Component::Light { spot: false, color: [255, 220, 150], brightness: 2.0, range: 16.0 }
+    }
+
+    pub fn sound() -> Self {
+        Component::Sound { id: String::new(), volume: 0.5, looped: true }
+    }
+
+    pub fn script() -> Self {
+        Component::Script { name: "Script".into(), source: "print(\"Hello from Axion\")\n".into() }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Component::Light { spot: false, .. } => "Point light",
+            Component::Light { .. } => "Spot light",
+            Component::Sound { .. } => "Sound",
+            Component::Effect(e) => e.name(),
+            Component::Script { .. } => "Script",
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_bounce() -> f32 {
+    0.3
+}
+
+fn default_friction() -> f32 {
+    0.5
 }
 
 const KEY_GAP: f32 = 0.02;
@@ -43,6 +186,13 @@ impl Object {
             color: [163, 162, 165],
             sculpted: None,
             keys: Vec::new(),
+            anchored: true,
+            collide: true,
+            material: Material::Plastic,
+            transparency: 0.0,
+            bounce: default_bounce(),
+            friction: default_friction(),
+            components: Vec::new(),
         }
     }
 

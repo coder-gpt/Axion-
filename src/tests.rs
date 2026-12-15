@@ -183,3 +183,68 @@ fn roblox_animation_export() {
     assert!(model.contains("class=\"Script\"") && model.contains("RunService"));
     assert_eq!(model.matches("]]>").count(), 1, "the name must not close the CDATA early");
 }
+
+#[test]
+fn physics_drops_and_bounces() {
+    use crate::math::v3;
+    use crate::physics::Sim;
+    let mut p = Project::new("sim".into(), Template::Baseplate);
+    p.add(Shape::Ball);
+    let ball = p.objects.len() - 1;
+    p.objects[ball].pos = v3(0.0, 20.0, 0.0);
+    p.objects[ball].size = v3(4.0, 4.0, 4.0);
+    p.objects[ball].anchored = false;
+    let mut sim = Sim::start(&p.objects);
+    let mut lowest = f32::MAX;
+    for _ in 0..600 {
+        sim.step(&mut p.objects, 1.0 / 60.0);
+        lowest = lowest.min(p.objects[ball].pos.y);
+    }
+    // It comes to rest on top of the baseplate (top at 0, ball radius 2) and never sinks in.
+    assert!((p.objects[ball].pos.y - 2.0).abs() < 0.2, "{}", p.objects[ball].pos.y);
+    assert!(lowest > 1.5, "{lowest}");
+    assert_eq!(p.objects[0].pos.y, -0.5); // the anchored baseplate never moves
+    // A bouncy ball goes back up after landing.
+    p.objects = sim.saved().to_vec();
+    p.objects[ball].bounce = 0.8;
+    let mut sim = Sim::start(&p.objects);
+    let (mut hit, mut rose) = (false, false);
+    for _ in 0..240 {
+        sim.step(&mut p.objects, 1.0 / 60.0);
+        let y = p.objects[ball].pos.y;
+        hit |= y < 2.3;
+        rose |= hit && y > 6.0;
+    }
+    assert!(rose, "bouncy ball should rebound");
+}
+
+#[test]
+fn components_export_to_roblox() {
+    use crate::scene::{Component, Effect, Material};
+    let lib = Library::new();
+    let mut p = Project::new("comp".into(), Template::Block);
+    let o = &mut p.objects[0];
+    o.anchored = false;
+    o.collide = false;
+    o.material = Material::Neon;
+    o.transparency = 0.25;
+    o.bounce = 0.9;
+    o.components = vec![
+        Component::light(),
+        Component::Sound { id: "12345".into(), volume: 1.0, looped: false },
+        Component::Effect(Effect::Fire),
+        Component::Script { name: "Hi".into(), source: "print(']]>')".into() },
+    ];
+    let model = String::from_utf8(export(&p, &lib, Format::Roblox).files[0].1.clone()).unwrap();
+    for want in [
+        "name=\"Anchored\">false", "name=\"CanCollide\">false", "name=\"Material\">288", "name=\"Transparency\">0.25",
+        "<Elasticity>0.9</Elasticity>", "class=\"PointLight\"", "rbxassetid://12345", "class=\"Fire\"", "class=\"Script\"",
+    ] {
+        assert!(model.contains(want), "missing {want}");
+    }
+    assert!(model.contains("print(']]]]><![CDATA[>')"));
+    // Old saved objects get the old behaviour: anchored and solid.
+    let old = r#"{"name":"x","objects":[{"name":"b","shape":"Block","pos":{"x":0,"y":0,"z":0},"rot":{"x":0,"y":0,"z":0},"size":{"x":1,"y":1,"z":1},"color":[1,2,3],"sculpted":null}]}"#;
+    let loaded: Project = serde_json::from_str(old).unwrap();
+    assert!(loaded.objects[0].anchored && loaded.objects[0].collide && loaded.objects[0].components.is_empty());
+}

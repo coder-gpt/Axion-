@@ -165,6 +165,7 @@ impl App {
                     "Left strip: Select, Move, Rotate, Resize.",
                     "Sculpt at the top gives you the brushes.",
                     "Animate at the top opens the timeline: set the time, drag an object, and a keyframe is made. Tap the strip to scrub, then Play.",
+                    "Select an object and open Scene to set its physics and add components. Untick Anchored and press Sim to drop it; Keep result or Reset ends it.",
                     "Export, then Roblox model + animation, makes a model with a script that plays your animation.",
                     "Tap an end of the axis ball to view from that side.",
                     "Scene lists objects; tap a name there to rename it.",
@@ -177,6 +178,8 @@ impl App {
             Page::Notes => {
                 ui.strong(format!("Version {}", update::CURRENT));
                 for line in [
+                    "Physics: Anchored, Collides, Material, See-through, Bounce, Friction, and a Sim button to watch things fall.",
+                    "Components: lights, sounds, fire, smoke, sparkles, particles and scripts, all exported to Roblox.",
                     "Axion: new name, new icon and a new look.",
                     "Animate mode with a timeline and keyframes.",
                     "Export animations to Roblox as a model with a script.",

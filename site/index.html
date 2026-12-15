@@ -33,6 +33,7 @@
       <a href="#tools">Tools</a>
       <a href="#roblox">Roblox export</a>
       <a href="#animate">Animation</a>
+      <a href="#physics">Physics</a>
       <a href="#ai">AI control</a>
       <a href="#notes">Release notes</a>
       <a href="#about">About</a>
@@ -125,6 +126,25 @@
       <div class="callout"><p>This animates the parts of the model directly with a script. It is not an Animation Editor asset for a character rig. Sculpted objects are left out, as in the normal model export.</p></div>
     </section>
 
+    <section id="physics">
+      <h2>Physics and components <span class="badge-new">NEW</span></h2>
+      <p>Select an object, tap <b>Scene</b> and scroll to <b>Physics</b> and <b>Components</b>.</p>
+      <h3>Physics</h3>
+      <ul>
+        <li><b>Anchored</b> objects stay put. Untick it and the object falls, in Roblox too.</li>
+        <li><b>Collides</b>, <b>Material</b> (Plastic, Neon, Wood, Metal, Glass and more), <b>See-through</b>, <b>Bounce</b> and <b>Friction</b> are all exported.</li>
+        <li>Press <b>Sim</b> to watch it in Axion: unanchored objects drop and collide. <b>Keep result</b> keeps where they landed (Undo goes back), <b>Reset</b> puts everything back. Collisions use boxes, so rotated shapes are approximate.</li>
+      </ul>
+      <h3>Components</h3>
+      <ul>
+        <li><b>Lights</b>: point or spot, with colour, brightness and range.</li>
+        <li><b>Sounds</b>: paste a Roblox sound ID, set volume and loop.</li>
+        <li><b>Effects</b>: fire, smoke, sparkles, particles.</li>
+        <li><b>Scripts</b>: type Lua that runs on that part. It opens a big text box with your keyboard.</li>
+      </ul>
+      <p>They all become children of the part in the exported <code>.rbxmx</code>.</p>
+    </section>
+
     <section id="ai">
       <h2>AI control <span class="badge-new">MCP</span></h2>
       <p>An AI app that supports remote MCP connectors, such as Claude, can build in your open project.</p>
@@ -144,6 +164,7 @@
       <h2>Release notes</h2>
       <h3>Latest</h3>
       <ul class="styled-list">
+        <li>Physics (Anchored, material, bounce, a Sim preview) and components (lights, sounds, effects, scripts), exported to Roblox.</li>
         <li>Axion: new name, icon and look. Animate mode with a timeline, and Roblox animation export.</li>
         <li>AI control: an AI app can add, move, recolor and delete shapes in your open project.</li>
         <li>Editor-style start screen and layout, with orange selection outlines.</li>
@@ -181,6 +202,7 @@
             <h4>Learn</h4>
             <a href="#tools">Tools</a>
             <a href="#animate">Animation</a>
+            <a href="#physics">Physics and components</a>
             <a href="#roblox">Roblox export</a>
             <a href="#ai">AI control</a>
           </div>

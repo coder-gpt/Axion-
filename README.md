@@ -7,6 +7,7 @@ A 3D modeling, sculpting and animation app written in Rust. It runs on Android a
 - **Tools:** Select, Move, Rotate, Resize (free or per axis, with snapping) and Sculpt
   (Draw, Carve, Inflate, Smooth, Grab, mirror X). Undo and redo.
 - **Animation:** Animate mode with a timeline and keyframes. Export to Roblox as a model with a script that plays it.
+- **Physics and components:** per-object Anchored, Collides, Material, bounce and friction, a Sim preview, and lights, sounds, effects and scripts that export to Roblox.
 - **AI control:** an MCP client such as Claude can add and edit shapes (the **AI** button).
   The relay server is in [`mcp/`](mcp/).
 - **Export:** `.rbxmx`, `.obj`, `.stl`, `.glb`, project backup.
