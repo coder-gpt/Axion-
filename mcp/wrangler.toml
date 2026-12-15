@@ -1,4 +1,4 @@
-name = "axion-rust-mcp"
+name = "axion-mcp"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
