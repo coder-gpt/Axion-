@@ -12,6 +12,9 @@ const WAITS = 28;          // about 20 s, and well inside the free plan's query 
 const MAX_BODY = 256 * 1024;
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
+const MATERIALS = ["Plastic", "SmoothPlastic", "Neon", "Wood", "Concrete", "Brick", "Metal", "Grass", "Ice", "Glass"];
+const COMPONENTS = ["PointLight", "SpotLight", "Sound", "Fire", "Smoke", "Sparkles", "Particles", "Script"];
+
 const vec = (description) => ({
   type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description,
 });
@@ -20,6 +23,31 @@ const objectProps = {
   size: vec("[x, y, z] in studs"),
   rotation: vec("[x, y, z] in degrees"),
   color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "#rrggbb" },
+  anchored: { type: "boolean", description: "true (default) = stays put. false = falls when simulated and in Roblox." },
+  collide: { type: "boolean", description: "Whether it is solid (default true)." },
+  material: { type: "string", enum: MATERIALS, description: "Roblox material" },
+  transparency: { type: "number", minimum: 0, maximum: 1, description: "0 solid, 1 invisible" },
+  bounce: { type: "number", minimum: 0, maximum: 1 },
+  friction: { type: "number", minimum: 0, maximum: 1 },
+  components: {
+    type: "array", maxItems: 12,
+    description: "Replaces the object's components. Each becomes a child of the Roblox part.",
+    items: {
+      type: "object",
+      required: ["type"],
+      properties: {
+        type: { type: "string", enum: COMPONENTS },
+        color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "Lights only" },
+        brightness: { type: "number", minimum: 0, maximum: 20, description: "Lights only" },
+        range: { type: "number", minimum: 0, maximum: 60, description: "Lights only" },
+        sound_id: { type: "string", maxLength: 100, description: "Sound only: Roblox asset id" },
+        volume: { type: "number", minimum: 0, maximum: 10, description: "Sound only" },
+        loop: { type: "boolean", description: "Sound only" },
+        name: { type: "string", maxLength: 40, description: "Script only" },
+        source: { type: "string", maxLength: 20000, description: "Script only: Lua source" },
+      },
+    },
+  },
 };
 
 const TOOLS = [
@@ -56,7 +84,7 @@ const TOOLS = [
   },
   {
     name: "update_object",
-    description: "Move, resize, rotate, recolour or rename one object. Only given fields change.",
+    description: "Change one object: move, resize, rotate, recolour, rename, physics (anchored, collide, material, transparency, bounce, friction) or components. Only given fields change.",
     inputSchema: {
       type: "object",
       required: ["name"],
@@ -91,6 +119,24 @@ function checkFields(o) {
   }
   if (o.size !== undefined && o.size.some((n) => n < 0.05)) return "size must be at least 0.05";
   if (o.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(o.color)) return "color must be #rrggbb";
+  for (const key of ["anchored", "collide"]) {
+    if (o[key] !== undefined && typeof o[key] !== "boolean") return `${key} must be true or false`;
+  }
+  if (o.material !== undefined && !MATERIALS.includes(o.material)) return `material must be one of ${MATERIALS.join(", ")}`;
+  for (const key of ["transparency", "bounce", "friction"]) {
+    if (o[key] !== undefined && !(Number.isFinite(o[key]) && o[key] >= 0 && o[key] <= 1)) return `${key} must be 0 to 1`;
+  }
+  if (o.components !== undefined) {
+    if (!Array.isArray(o.components) || o.components.length > 12) return "components must be a list of at most 12";
+    for (const c of o.components) {
+      if (!c || !COMPONENTS.includes(c.type)) return `component type must be one of ${COMPONENTS.join(", ")}`;
+      if (c.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(c.color)) return "component color must be #rrggbb";
+      for (const key of ["brightness", "range", "volume"]) {
+        if (c[key] !== undefined && !(Number.isFinite(c[key]) && c[key] >= 0 && c[key] <= 60)) return `${key} is out of range`;
+      }
+      if (c.source !== undefined && (typeof c.source !== "string" || c.source.length > 20000)) return "script source is too long";
+    }
+  }
   return null;
 }
 

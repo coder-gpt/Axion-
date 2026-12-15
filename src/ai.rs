@@ -5,7 +5,7 @@ use crate::app::Editor;
 use crate::math::{v3, V3};
 use crate::mesh::Shape;
 use crate::platform;
-use crate::scene::{Object, Project};
+use crate::scene::{Component, Effect, Material, Object, Project};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -188,9 +188,75 @@ pub fn describe(project: &Project) -> Value {
                 "rotation": round(o.rot),
                 "color": format!("#{r:02x}{g:02x}{b:02x}"),
                 "sculpted": o.sculpted.is_some(),
+                "anchored": o.anchored,
+                "collide": o.collide,
+                "material": format!("{:?}", o.material),
+                "transparency": o.transparency,
+                "bounce": o.bounce,
+                "friction": o.friction,
+                "components": o.components.iter().map(component_json).collect::<Vec<_>>(),
             })
         })
         .collect()
+}
+
+fn component_json(c: &Component) -> Value {
+    match c {
+        Component::Light { spot, color, brightness, range } => {
+            let [r, g, b] = *color;
+            json!({"type": if *spot { "SpotLight" } else { "PointLight" }, "color": format!("#{r:02x}{g:02x}{b:02x}"), "brightness": brightness, "range": range})
+        }
+        Component::Sound { id, volume, looped } => json!({"type": "Sound", "sound_id": id, "volume": volume, "loop": looped}),
+        Component::Effect(e) => json!({"type": e.name()}),
+        Component::Script { name, source } => json!({"type": "Script", "name": name, "source": source}),
+    }
+}
+
+fn hex_color(text: &str) -> Result<[u8; 3], String> {
+    let hex = text.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    let value = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).ok_or("color must be #rrggbb")?;
+    let [_, r, g, b] = value.to_be_bytes();
+    Ok([r, g, b])
+}
+
+fn number(item: &Value, key: &str, low: f64, high: f64) -> Result<Option<f32>, String> {
+    match item.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| (low..=high).contains(x))
+            .map(|x| Some(x as f32))
+            .ok_or_else(|| format!("{key} must be {low} to {high}")),
+    }
+}
+
+fn parse_component(item: &Value) -> Result<Component, String> {
+    let kind = item["type"].as_str().unwrap_or("");
+    Ok(match kind {
+        "PointLight" | "SpotLight" => {
+            let color = item["color"].as_str().map(hex_color).transpose()?.unwrap_or([255, 220, 150]);
+            Component::Light {
+                spot: kind == "SpotLight",
+                color,
+                brightness: number(item, "brightness", 0.0, 20.0)?.unwrap_or(2.0),
+                range: number(item, "range", 0.0, 60.0)?.unwrap_or(16.0),
+            }
+        }
+        "Sound" => Component::Sound {
+            id: item["sound_id"].as_str().unwrap_or("").chars().take(100).collect(),
+            volume: number(item, "volume", 0.0, 10.0)?.unwrap_or(0.5),
+            looped: item["loop"].as_bool().unwrap_or(true),
+        },
+        "Fire" => Component::Effect(Effect::Fire),
+        "Smoke" => Component::Effect(Effect::Smoke),
+        "Sparkles" => Component::Effect(Effect::Sparkles),
+        "Particles" => Component::Effect(Effect::Particles),
+        "Script" => Component::Script {
+            name: item["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or("Script").chars().take(40).collect(),
+            source: item["source"].as_str().unwrap_or("").chars().take(20_000).collect(),
+        },
+        _ => return Err("unknown component type".into()),
+    })
 }
 
 fn vector(value: &Value, what: &str) -> Result<Option<V3>, String> {
@@ -221,10 +287,35 @@ fn set_fields(o: &mut Object, args: &Value) -> Result<(), String> {
         o.rot = r;
     }
     if let Some(text) = args["color"].as_str() {
-        let hex = text.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-        let value = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).ok_or("color must be #rrggbb")?;
-        let [_, r, g, b] = value.to_be_bytes();
-        o.color = [r, g, b];
+        o.color = hex_color(text)?;
+    }
+    if let Some(on) = args["anchored"].as_bool() {
+        o.anchored = on;
+    }
+    if let Some(on) = args["collide"].as_bool() {
+        o.collide = on;
+    }
+    if let Some(name) = args["material"].as_str() {
+        let wanted = name.to_ascii_lowercase();
+        o.material = Material::ALL
+            .into_iter()
+            .find(|m| format!("{m:?}").to_ascii_lowercase() == wanted)
+            .ok_or("unknown material")?;
+    }
+    if let Some(t) = number(args, "transparency", 0.0, 1.0)? {
+        o.transparency = t;
+    }
+    if let Some(b) = number(args, "bounce", 0.0, 1.0)? {
+        o.bounce = b;
+    }
+    if let Some(f) = number(args, "friction", 0.0, 1.0)? {
+        o.friction = f;
+    }
+    if let Some(list) = args["components"].as_array() {
+        if list.len() > 12 {
+            return Err("at most 12 components".into());
+        }
+        o.components = list.iter().map(parse_component).collect::<Result<_, _>>()?;
     }
     Ok(())
 }

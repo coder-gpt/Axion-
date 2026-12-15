@@ -128,6 +128,25 @@ fn ai_commands_edit_the_project() {
     apply(&mut p, "delete_objects", &json!({"names": ["Wall", "Back"]})).unwrap();
     assert!(p.objects.is_empty());
 
+    // Physics and components through AI.
+    apply(
+        &mut p,
+        "add_objects",
+        &json!({"objects": [{"shape": "Ball", "name": "Lamp", "position": [0, 5, 0], "size": [2, 2, 2],
+            "anchored": false, "material": "neon", "bounce": 0.9, "transparency": 0.5,
+            "components": [{"type": "PointLight", "color": "#00ff00", "brightness": 4}, {"type": "Script", "source": "print(1)"}]}]}),
+    )
+    .unwrap();
+    let lamp = &p.objects[0];
+    assert!(!lamp.anchored && lamp.bounce == 0.9 && lamp.components.len() == 2);
+    assert_eq!(describe(&p)[0]["material"], "Neon");
+    assert_eq!(describe(&p)[0]["components"][0]["color"], "#00ff00");
+    assert!(apply(&mut p, "update_object", &json!({"name": "Lamp", "material": "Cheese"})).is_err());
+    assert!(apply(&mut p, "update_object", &json!({"name": "Lamp", "bounce": 4})).is_err());
+    apply(&mut p, "update_object", &json!({"name": "Lamp", "components": []})).unwrap();
+    assert!(p.objects[0].components.is_empty());
+    apply(&mut p, "delete_objects", &json!({"names": ["Lamp"]})).unwrap();
+
     let key = new_key();
     assert_eq!(key.len(), 32);
     assert_ne!(key, new_key());
