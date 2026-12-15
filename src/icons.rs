@@ -17,6 +17,10 @@ pub enum Icon {
     Globe,
     Folder,
     Clock,
+    Play,
+    Pause,
+    Rewind,
+    Key,
 }
 
 /// Draws `icon` inside a square of side `size` centred on `center`.
@@ -102,6 +106,24 @@ pub fn paint(painter: &egui::Painter, icon: Icon, center: Pos2, size: f32, color
             ring(0.0, 0.0, 8.0);
             line(&[(0.0, -5.0), (0.0, 0.0), (4.0, 2.0)]);
         }
+        Icon::Play => {
+            let points = [(-5.0, -8.0), (-5.0, 8.0), (8.0, 0.0)].iter().map(|&(x, y)| at(x, y)).collect();
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Icon::Pause => {
+            for x in [-6.0, 2.0] {
+                painter.rect_filled(egui::Rect::from_min_max(at(x, -8.0), at(x + 4.0, 8.0)), 1.0, color);
+            }
+        }
+        Icon::Rewind => {
+            painter.rect_filled(egui::Rect::from_min_max(at(-8.0, -8.0), at(-5.0, 8.0)), 1.0, color);
+            let points = [(8.0, -8.0), (8.0, 8.0), (-4.0, 0.0)].iter().map(|&(x, y)| at(x, y)).collect();
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Icon::Key => {
+            let points = [(0.0, -8.0), (8.0, 0.0), (0.0, 8.0), (-8.0, 0.0)].iter().map(|&(x, y)| at(x, y)).collect();
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
     }
 }
 
@@ -110,10 +132,12 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, selected: bool) -> egui::Respo
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::click());
     let fill = if selected {
         ui.visuals().selection.bg_fill
+    } else if response.hovered() {
+        crate::theme::HOVER
     } else {
-        Color32::from_gray(if response.hovered() { 80 } else { 60 })
+        crate::theme::RAISED
     };
-    ui.painter().rect_filled(rect, 5.0, fill);
+    ui.painter().rect_filled(rect, 12.0, fill);
     paint(ui.painter(), icon, rect.center(), 22.0, Color32::from_gray(235));
     response
 }
@@ -122,7 +146,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, selected: bool) -> egui::Respo
 pub fn menu_row(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+        ui.painter().rect_filled(rect, 10.0, crate::theme::RAISED);
     }
     paint(ui.painter(), icon, Pos2::new(rect.left() + 13.0, rect.center().y), 17.0, Color32::from_gray(225));
     ui.painter().text(

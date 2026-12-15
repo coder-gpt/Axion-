@@ -1,9 +1,9 @@
 //! Saving exported files: a browser download on the web, a folder on
-//! desktop, and Downloads/Blend-rust on Android.
+//! desktop, and Downloads/Axion on Android.
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn save_files(files: &[(String, Vec<u8>)]) -> Result<String, String> {
-    // On iOS this is the folder the Files app shows for Blend-rust.
+    // On iOS this is the folder the Files app shows for Axion.
     let base = if cfg!(target_os = "ios") {
         std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Documents")).ok_or("no home folder")?
     } else {
@@ -15,7 +15,7 @@ pub fn save_files(files: &[(String, Vec<u8>)]) -> Result<String, String> {
         std::fs::write(dir.join(name), data).map_err(|e| e.to_string())?;
     }
     if cfg!(target_os = "ios") {
-        Ok("Saved. Open Files, then On My iPhone > Blend-rust > exports.".into())
+        Ok("Saved. Open Files, then On My iPhone > Axion > exports.".into())
     } else {
         Ok(format!("Saved to {}", dir.display()))
     }
@@ -85,7 +85,7 @@ mod android {
         }
     }
 
-    /// Creates a file in Downloads/Blend-rust. MediaStore needs no storage permission.
+    /// Creates a file in Downloads/Axion. MediaStore needs no storage permission.
     fn create_download<'a>(
         env: &mut JNIEnv<'a>,
         activity: &JObject,
@@ -99,7 +99,7 @@ mod android {
         for (key, value) in [
             ("_display_name", name),
             ("mime_type", mime),
-            ("relative_path", "Download/Blend-rust"),
+            ("relative_path", "Download/Axion"),
         ] {
             let key = env.new_string(key)?;
             let value = env.new_string(value)?;
@@ -142,7 +142,7 @@ mod android {
                 Ok(Some(()))
             })?;
         }
-        Ok("Saved to Downloads/Blend-rust".into())
+        Ok("Saved to Downloads/Axion".into())
     }
 
     /// Opens an HTTPS connection and returns its body stream, or None unless the reply is 200.
@@ -298,7 +298,7 @@ mod android {
             let manager = env
                 .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&service)])?
                 .l()?;
-            let label = env.new_string("Blend-rust")?;
+            let label = env.new_string("Axion")?;
             let text = env.new_string(text)?;
             let clip = env
                 .call_static_method(

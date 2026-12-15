@@ -1,11 +1,12 @@
-# Blend-rust
+# Axion™
 
-A small 3D modeling and sculpting app written in Rust. It runs on Android and iOS, and on desktop for development.
+A 3D modeling, sculpting and animation app written in Rust. It runs on Android and iOS, and on desktop for development.
 
 - **Projects** on the start screen: create, open, duplicate, delete. They save automatically.
 - **Shapes:** Block, Ball, Cylinder, Wedge.
 - **Tools:** Select, Move, Rotate, Resize (free or per axis, with snapping) and Sculpt
   (Draw, Carve, Inflate, Smooth, Grab, mirror X). Undo and redo.
+- **Animation:** Animate mode with a timeline and keyframes. Export to Roblox as a model with a script that plays it.
 - **AI control:** an MCP client such as Claude can add and edit shapes (the **AI** button).
   The relay server is in [`mcp/`](mcp/).
 - **Export:** `.rbxmx`, `.obj`, `.stl`, `.glb`, project backup.
@@ -25,7 +26,7 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
 
        pkg install openjdk-17
        keytool -genkeypair -keystore blend-rust.keystore -alias androiddebugkey \
-         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Blend-rust"
+         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Axion"
        base64 -w0 blend-rust.keystore > keystore.txt
 
    In the repo under **Settings > Secrets and variables > Actions**, add

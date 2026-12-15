@@ -132,3 +132,54 @@ fn ai_commands_edit_the_project() {
     assert_eq!(key.len(), 32);
     assert_ne!(key, new_key());
 }
+
+#[test]
+fn keyframes_blend_and_record() {
+    use crate::math::v3;
+    let mut p = Project::new("anim".into(), Template::Block);
+    let before = p.objects[0].clone();
+    // Moving at 1 s on an object with no animation also keeps its start at 0 s.
+    p.objects[0].pos = v3(10.0, 2.0, 0.0);
+    p.objects[0].rot = v3(0.0, 360.0, 0.0);
+    let was = before.clone();
+    p.objects[0].auto_key(1.0, &was);
+    assert_eq!(p.objects[0].keys.len(), 2);
+    let o = &mut p.objects[0];
+    assert_eq!(o.pose_at(0.5).unwrap().0, v3(5.0, 2.0, 0.0));
+    assert_eq!(o.pose_at(0.5).unwrap().1.y, 180.0);
+    assert_eq!(o.pose_at(9.0).unwrap().0, v3(10.0, 2.0, 0.0)); // holds the last key
+    o.follow(0.0);
+    assert_eq!(o.pos, before.pos);
+    o.set_key(1.005); // replaces the key already there
+    assert_eq!(o.keys.len(), 2);
+    assert!(o.delete_key_near(0.95));
+    assert!(!o.delete_key_near(1.5));
+    // Old saved projects have no animation fields.
+    let old = r#"{"name":"x","objects":[{"name":"b","shape":"Block","pos":{"x":0,"y":0,"z":0},"rot":{"x":0,"y":0,"z":0},"size":{"x":1,"y":1,"z":1},"color":[1,2,3],"sculpted":null}]}"#;
+    let loaded: Project = serde_json::from_str(old).unwrap();
+    assert_eq!((loaded.length, loaded.looping, loaded.objects[0].keys.len()), (2.0, true, 0));
+}
+
+#[test]
+fn roblox_animation_export() {
+    use crate::export::animation_script;
+    use crate::math::v3;
+    let lib = Library::new();
+    let mut p = Project::new("Door \"1\"".into(), Template::Empty);
+    p.add(Shape::Cylinder);
+    let before = p.objects[0].clone();
+    p.objects[0].name = "Wheel]]>".into();
+    p.objects[0].pos = v3(0.0, 2.0, 10.0);
+    p.objects[0].auto_key(1.5, &before);
+    p.length = 3.0;
+    let script = animation_script(&p);
+    assert!(script.contains("LENGTH = 3"));
+    assert!(script.contains("cylinder = true"));
+    assert!(script.contains(r#"name = "Wheel\093\093\062""#), "{script}");
+    assert!(script.contains("{ 1.5, 0, 2, 10, 0, 0, 0, 4, 4, 4 },"), "{script}");
+    let out = export(&p, &lib, Format::RobloxAnimation);
+    assert_eq!(out.files.len(), 2);
+    let model = String::from_utf8(out.files[0].1.clone()).unwrap();
+    assert!(model.contains("class=\"Script\"") && model.contains("RunService"));
+    assert_eq!(model.matches("]]>").count(), 1, "the name must not close the CDATA early");
+}

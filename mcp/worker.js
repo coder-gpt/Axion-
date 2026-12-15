@@ -1,4 +1,4 @@
-// Blend-rust MCP server: a relay between an AI client and the app.
+// Axion MCP server: a relay between an AI client and the app.
 //
 //   POST /mcp/<key>        MCP (Streamable HTTP, JSON replies), used by the AI client
 //   POST /app/<key>/poll   used by the app: sends its scene and results, receives commands
@@ -25,7 +25,7 @@ const objectProps = {
 const TOOLS = [
   {
     name: "get_scene",
-    description: "List the objects in the project that is open in Blend-rust.",
+    description: "List the objects in the project that is open in Axion.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -181,7 +181,7 @@ async function poll(env, session, body) {
 async function callTool(env, session, tool, args) {
   const row = await env.DB.prepare("SELECT seen, scene FROM sessions WHERE id = ?").bind(session).first();
   if (!row || Date.now() - row.seen > ONLINE_MS) {
-    return text("Blend-rust isn't connected. Ask the user to open a project and turn on AI control.", true);
+    return text("Axion isn't connected. Ask the user to open a project and turn on AI control.", true);
   }
   if (tool === "get_scene") return text(row.scene);
 
@@ -244,7 +244,7 @@ export default {
     const path = new URL(request.url).pathname;
     const match = path.match(/^\/(mcp|app)\/([A-Za-z0-9_-]{32,128})(\/poll)?$/);
     if (!match || (match[1] === "app") !== Boolean(match[3])) {
-      return new Response("Blend-rust MCP server", { status: path === "/" ? 200 : 404 });
+      return new Response("Axion MCP server", { status: path === "/" ? 200 : 404 });
     }
     // No server-sent stream, so GET and DELETE aren't offered.
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });

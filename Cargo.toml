@@ -56,7 +56,7 @@ min_sdk_version = 29
 target_sdk_version = 34
 
 [package.metadata.android.application]
-label = "Blend-rust"
+label = "Axion"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 icon = "@mipmap/ic_launcher"
 

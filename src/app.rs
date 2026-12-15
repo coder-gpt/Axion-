@@ -1,6 +1,7 @@
 //! App state and the editor screen.
 
 use crate::ai::Ai;
+use crate::animate::{self, Clock, Request};
 use crate::export::{export, Format};
 use crate::icons::{icon_button, Icon};
 use crate::keyboard::name_field;
@@ -11,6 +12,7 @@ use crate::render::{pick, Camera, Canvas, Hit, View};
 use crate::scene::{Library, Object, Project, Template};
 use crate::sculpt::{self, Brush};
 use crate::splash::Page;
+use crate::theme;
 use crate::update;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -61,6 +63,13 @@ enum Drag {
     Grab { start: Mesh, center: V3, total: Vec2 },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Object,
+    Sculpt,
+    Animate,
+}
+
 pub struct Editor {
     pub project: usize,
     camera: Camera,
@@ -77,6 +86,9 @@ pub struct Editor {
     redo: Vec<Vec<Object>>,
     show_panel: bool,
     show_ai: bool,
+    /// Animate mode: the timeline is open and edits become keyframes.
+    animate: bool,
+    clock: Clock,
 }
 
 impl Editor {
@@ -97,6 +109,8 @@ impl Editor {
             redo: Vec::new(),
             show_panel: false,
             show_ai: false,
+            animate: false,
+            clock: Clock::default(),
         }
     }
 
@@ -120,6 +134,29 @@ impl Editor {
 
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// Whether an object is being moved, rotated or resized by hand right now.
+    fn transforming(&self) -> bool {
+        matches!(self.drag, Some(Drag::Transform { .. }))
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.animate = mode == Mode::Animate;
+        self.clock.playing = false;
+        match mode {
+            Mode::Sculpt => self.tool = Tool::Sculpt,
+            _ if self.tool == Tool::Sculpt => self.tool = Tool::Move,
+            _ => {}
+        }
+    }
+
+    fn mode(&self) -> Mode {
+        match (self.animate, self.tool) {
+            (true, _) => Mode::Animate,
+            (false, Tool::Sculpt) => Mode::Sculpt,
+            _ => Mode::Object,
+        }
     }
 
     fn step_history(&mut self, p: &mut Project, redo: bool) {
@@ -154,32 +191,6 @@ pub struct App {
     ai: Ai,
 }
 
-/// Blender-like greys, a blue accent and finger-sized controls.
-fn style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.all_styles_mut(|s| {
-        s.spacing.button_padding = Vec2::new(9.0, 7.0);
-        s.spacing.item_spacing = Vec2::new(6.0, 6.0);
-        s.spacing.interact_size.y = 30.0;
-        let v = &mut s.visuals;
-        v.panel_fill = Color32::from_gray(48);
-        v.window_fill = Color32::from_gray(36);
-        v.extreme_bg_color = Color32::from_gray(29);
-        v.selection.bg_fill = Color32::from_rgb(71, 114, 179);
-        v.selection.stroke.color = Color32::WHITE;
-        for (w, fill) in [
-            (&mut v.widgets.inactive, 84),
-            (&mut v.widgets.hovered, 101),
-            (&mut v.widgets.active, 101),
-            (&mut v.widgets.open, 70),
-        ] {
-            w.weak_bg_fill = Color32::from_gray(fill);
-            w.bg_fill = Color32::from_gray(fill);
-            w.fg_stroke.color = Color32::from_gray(230);
-        }
-    });
-}
-
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut message = String::new();
@@ -195,7 +206,7 @@ impl App {
             .and_then(|s| s.get_string(LAST_KEY))
             .and_then(|t| t.parse().ok())
             .filter(|&i| i < projects.len());
-        style(&cc.egui_ctx);
+        crate::theme::apply(&cc.egui_ctx);
         // Written by tools/make_icons.py.
         let pixels = include_bytes!("../assets/logo-96.rgba");
         let image = egui::ColorImage::from_rgba_unmultiplied([96, 96], pixels);
@@ -293,18 +304,25 @@ impl App {
         let project = &mut self.projects[ed.project];
         let library = &self.library;
         let message = &mut self.message;
-        let logo = egui::Image::new((self.logo.id(), Vec2::splat(26.0)));
+        let logo = egui::Image::new((self.logo.id(), Vec2::splat(30.0))).corner_radius(8);
         let wide = ui.available_width() > 800.0;
         let mut leave = false;
-        let bar = |fill: u8| egui::Frame::new().fill(Color32::from_gray(fill)).inner_margin(6);
+        let mut key_request = None;
+        let bar = || egui::Frame::new().fill(theme::SURFACE).inner_margin(8);
 
-        egui::Panel::top("top").frame(bar(48)).show_inside(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                // Tight enough to keep the menus on one line on a phone.
-                ui.spacing_mut().button_padding.x = 4.0;
-                ui.spacing_mut().item_spacing.x = 4.0;
+        egui::Panel::top("top").frame(bar()).show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
                 leave = ui.add(egui::Button::image(logo)).on_hover_text("Start screen").clicked();
-                mode_menu(ui, ed);
+                let mut mode = ed.mode();
+                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Animate, "Animate")] {
+                    ui.selectable_value(&mut mode, m, name);
+                }
+                if mode != ed.mode() {
+                    ed.set_mode(mode);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().button_padding.x = 9.0;
                 ui.menu_button("View", |ui| view_menu(ui, ed, project));
                 ui.menu_button("Select", |ui| {
                     for (i, o) in project.objects.iter().enumerate() {
@@ -329,14 +347,6 @@ impl App {
                     }
                 });
                 ui.menu_button("Object", |ui| object_menu(ui, ed, project));
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("Undo")).clicked() {
-                    ed.step_history(project, false);
-                }
-                if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("Redo")).clicked() {
-                    ed.step_history(project, true);
-                }
                 ui.menu_button("Export", |ui| {
                     for format in Format::ALL {
                         if ui.button(format.label()).clicked() {
@@ -353,17 +363,14 @@ impl App {
                         }
                     }
                 });
-                if !wide {
-                    ui.toggle_value(&mut ed.show_panel, "Scene");
-                }
-                if cfg!(not(target_arch = "wasm32")) {
-                    let label = if self.ai.enabled { "AI on" } else { "AI" };
-                    ui.toggle_value(&mut ed.show_ai, label);
-                }
             });
         });
 
-        egui::Panel::bottom("tools").frame(bar(48)).show_inside(ui, |ui| {
+        egui::Panel::bottom("tools").frame(bar()).show_inside(ui, |ui| {
+            if ed.animate {
+                key_request = animate::timeline(ui, &mut ed.clock, project, ed.selected);
+                ui.separator();
+            }
             match ed.tool {
                 Tool::Move | Tool::Rotate | Tool::Resize => {
                     ui.horizontal_wrapped(|ui| {
@@ -395,6 +402,31 @@ impl App {
             }
         });
 
+        if let Some(request) = key_request {
+            ed.checkpoint(project);
+            let t = ed.clock.time;
+            let selected = ed.selected.and_then(|i| project.objects.get_mut(i));
+            match request {
+                Request::KeySelected => {
+                    if let Some(o) = selected {
+                        let before = o.clone();
+                        o.auto_key(t, &before);
+                    }
+                }
+                Request::KeyAll => {
+                    for o in &mut project.objects {
+                        let before = o.clone();
+                        o.auto_key(t, &before);
+                    }
+                }
+                Request::DeleteKey => {
+                    if let Some(o) = selected {
+                        o.delete_key_near(t);
+                    }
+                }
+            }
+        }
+
         if wide {
             egui::Panel::right("objects").default_size(240.0).show_inside(ui, |ui| object_panel(ui, ed, project));
         } else if ed.show_panel {
@@ -403,9 +435,48 @@ impl App {
                 .show_inside(ui, |ui| object_panel(ui, ed, project));
         }
 
+        // Objects with keyframes follow the animation, unless the user is holding one.
+        if ed.animate && !ed.transforming() {
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            if ed.clock.advance(dt, project) {
+                ui.ctx().request_repaint();
+            }
+            for o in &mut project.objects {
+                o.follow(ed.clock.time);
+            }
+        }
+
+        let viewport_rect = ui.available_rect_before_wrap();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| viewport(ui, ed, project, library, &mut self.texture));
+
+        // Round buttons floating on the right of the view.
+        egui::Area::new(egui::Id::new("quick"))
+            .fixed_pos(viewport_rect.right_top() + Vec2::new(-70.0, 96.0))
+            .show(ui.ctx(), |ui| {
+                ui.set_width(62.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let size = Vec2::new(62.0, 34.0);
+                if ui.add_enabled(!ed.undo.is_empty(), egui::Button::new("Undo").min_size(size)).clicked() {
+                    ed.step_history(project, false);
+                }
+                if ui.add_enabled(!ed.redo.is_empty(), egui::Button::new("Redo").min_size(size)).clicked() {
+                    ed.step_history(project, true);
+                }
+                if !wide {
+                    ui.add(egui::Button::new("Scene").min_size(size).selected(ed.show_panel))
+                        .clicked()
+                        .then(|| ed.show_panel = !ed.show_panel);
+                }
+                if cfg!(not(target_arch = "wasm32")) {
+                    let label = if self.ai.enabled { "AI on" } else { "AI" };
+                    let button = egui::Button::new(label).min_size(size).selected(ed.show_ai);
+                    if ui.add(button).clicked() {
+                        ed.show_ai = !ed.show_ai;
+                    }
+                }
+            });
 
         if ed.show_ai {
             ai_window(ui.ctx(), &mut self.ai, &mut ed.show_ai);
@@ -453,21 +524,6 @@ fn ai_window(ctx: &egui::Context, ai: &mut Ai, open: &mut bool) {
             ui.weak("Add the link in Claude as a custom connector. Anyone who has it can edit, so keep it private.");
             ui.weak("Keep this app on screen while the AI works, for example in split screen.");
         });
-}
-
-fn mode_menu(ui: &mut egui::Ui, ed: &mut Editor) {
-    let sculpting = ed.tool == Tool::Sculpt;
-    let label = if sculpting { "Sculpt Mode" } else { "Object Mode" };
-    ui.menu_button(label, |ui| {
-        if ui.selectable_label(!sculpting, "Object Mode").clicked() {
-            ed.tool = Tool::Move;
-            ui.close();
-        }
-        if ui.selectable_label(sculpting, "Sculpt Mode").clicked() {
-            ed.tool = Tool::Sculpt;
-            ui.close();
-        }
-    });
 }
 
 fn view_menu(ui: &mut egui::Ui, ed: &mut Editor, project: &Project) {
@@ -567,6 +623,11 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             track(ui.color_edit_button_srgb(&mut o.color));
         });
 
+        if edited && ed.animate && transform_changed(&project.objects[i], &before[i]) {
+            let t = ed.clock.time;
+            project.objects[i].auto_key(t, &before[i]);
+        }
+
         // One undo step per edit, taken from before the first change.
         let pending = egui::Id::new("panel_edit");
         if began {
@@ -637,6 +698,7 @@ fn hud(painter: &egui::Painter, ed: &Editor, project: &Project, rect: Rect) {
         Tool::Resize => "Resize".to_string(),
         Tool::Sculpt => format!("{:?} brush", ed.brush),
     };
+    let tool = if ed.animate { format!("Animate {:.2}s | {tool}", ed.clock.time) } else { tool };
     for (line, text) in ["User Perspective".to_string(), format!("{} | {selected}", project.name), tool]
         .into_iter()
         .enumerate()
@@ -774,6 +836,7 @@ fn interact(
             ed.selected = Some(h.object);
             ed.checkpoint(project);
             if ed.tool != Tool::Sculpt {
+                ed.clock.playing = false;
                 return Drag::Transform { start: project.objects[h.object].clone(), total: Vec2::ZERO };
             }
             if ed.brush == Brush::Grab {
@@ -835,8 +898,21 @@ fn interact(
     }
 
     if response.drag_stopped() {
+        // In Animate mode, letting go of an object records where it ended up.
+        if let Some(Drag::Transform { start, .. }) = ed.drag.take() {
+            let t = ed.clock.time;
+            if let Some(o) = ed.selected.and_then(|i| project.objects.get_mut(i)) {
+                if ed.animate && transform_changed(o, &start) {
+                    o.auto_key(t, &start);
+                }
+            }
+        }
         ed.drag = None;
     }
+}
+
+fn transform_changed(a: &Object, b: &Object) -> bool {
+    a.pos != b.pos || a.rot != b.rot || a.size != b.size
 }
 
 /// Applies the brush at a hit, mirrored across the object's own X centre if asked.

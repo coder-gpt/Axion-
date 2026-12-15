@@ -1,6 +1,7 @@
 //! Shared by the desktop/web binary and the Android library.
 
 mod ai;
+mod animate;
 mod app;
 mod export;
 mod icons;
@@ -12,13 +13,14 @@ mod render;
 mod scene;
 mod sculpt;
 mod splash;
+mod theme;
 mod update;
 #[cfg(test)]
 mod tests;
 
 
 /// The window title and storage id.
-pub const APP_NAME: &str = "Blend-rust";
+pub const APP_NAME: &str = "Axion";
 
 pub fn creator() -> eframe::AppCreator<'static> {
     Box::new(|cc| Ok(Box::new(app::App::new(cc))))
@@ -34,6 +36,6 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(APP_NAME, options, creator()) {
-        eprintln!("Blend-rust failed to start: {e}");
+        eprintln!("Axion failed to start: {e}");
     }
 }

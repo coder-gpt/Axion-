@@ -2,13 +2,14 @@
 
 use crate::math::{v3, M3, V3};
 use crate::mesh::{Mesh, Shape};
-use crate::scene::{file_stem, Library, Project};
+use crate::scene::{file_stem, Library, Object, Project};
 use serde_json::json;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
     Roblox,
+    RobloxAnimation,
     Obj,
     Stl,
     Glb,
@@ -16,11 +17,13 @@ pub enum Format {
 }
 
 impl Format {
-    pub const ALL: [Format; 5] = [Format::Roblox, Format::Obj, Format::Stl, Format::Glb, Format::Backup];
+    pub const ALL: [Format; 6] =
+        [Format::Roblox, Format::RobloxAnimation, Format::Obj, Format::Stl, Format::Glb, Format::Backup];
 
     pub fn label(self) -> &'static str {
         match self {
             Format::Roblox => "Roblox model (.rbxmx)",
+            Format::RobloxAnimation => "Roblox model + animation (.rbxmx)",
             Format::Obj => "OBJ + MTL (Roblox 3D Importer, Blender)",
             Format::Stl => "STL (3D printing)",
             Format::Glb => "glTF binary (.glb)",
@@ -42,7 +45,17 @@ pub fn export(project: &Project, lib: &Library, format: Format) -> Export {
         project.objects.iter().map(|o| o.world_mesh(lib.get(o.shape))).collect()
     };
     let files = match format {
-        Format::Roblox => vec![(format!("{stem}.rbxmx"), rbxmx(project, &mut notes).into_bytes())],
+        Format::Roblox => vec![(format!("{stem}.rbxmx"), rbxmx(project, &mut notes, None).into_bytes())],
+        Format::RobloxAnimation => {
+            if project.objects.iter().all(|o| o.keys.is_empty()) {
+                notes.push("Nothing is animated yet. In Animate mode, move the time and drag an object.".into());
+            }
+            let script = animation_script(project);
+            vec![
+                (format!("{stem}-animated.rbxmx"), rbxmx(project, &mut notes, Some(&script)).into_bytes()),
+                (format!("{stem}-animation.lua"), script.into_bytes()),
+            ]
+        }
         Format::Obj => {
             let (obj, mtl) = obj(project, &meshes(), &format!("{stem}.mtl"));
             vec![
@@ -53,7 +66,7 @@ pub fn export(project: &Project, lib: &Library, format: Format) -> Export {
         Format::Stl => vec![(format!("{stem}.stl"), stl(&meshes()))],
         Format::Glb => vec![(format!("{stem}.glb"), glb(project, &meshes()))],
         Format::Backup => vec![(
-            format!("{stem}.blend.json"),
+            format!("{stem}.axion.json"),
             serde_json::to_vec(project).unwrap_or_default(),
         )],
     };
@@ -74,7 +87,7 @@ fn vector3(out: &mut String, name: &str, v: V3) {
 }
 
 /// Native Roblox parts. Sculpted meshes can't live inside a model file, so they are skipped.
-pub fn rbxmx(project: &Project, notes: &mut Vec<String>) -> String {
+pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -> String {
     let mut out = String::from("<roblox version=\"4\">\n<Item class=\"Model\" referent=\"RBX0\">\n<Properties>");
     let _ = write!(out, "<string name=\"Name\">{}</string></Properties>\n", xml(&project.name));
     let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
@@ -141,8 +154,137 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>) -> String {
         }
         out.push_str("</Item>\n");
     }
+    if let Some(source) = script {
+        // A Script inside the model, so Insert from File brings the animation along.
+        out.push_str("<Item class=\"Script\" referent=\"RBXS\"><Properties><string name=\"Name\">Animation</string>");
+        let _ = write!(out, "<ProtectedString name=\"Source\"><![CDATA[{source}]]></ProtectedString></Properties></Item>\n");
+    }
     out.push_str("</Item>\n</roblox>\n");
     out
+}
+
+/// Size as Roblox sees it: its cylinders run along X and are round.
+fn roblox_size(o: &Object, size: V3) -> V3 {
+    match o.shape {
+        Shape::Cylinder => {
+            let d = size.x.min(size.z);
+            v3(size.y, d, d)
+        }
+        _ => size,
+    }
+}
+
+/// A quoted Lua string. Anything unusual is written as a decimal escape, so a name can
+/// never break out of the string or the file around it.
+fn lua_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b == b' ' || b == b'-' || b == b'_' {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "\\{b:03}");
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A Luau script that plays the keyframes on the parts of the exported model.
+/// Plain Lua 5.1 syntax. It finds each part by name inside `script.Parent`.
+pub fn animation_script(project: &Project) -> String {
+    let number = |n: f32| {
+        let r = (n * 10000.0).round() / 10000.0;
+        if r == 0.0 { "0".to_string() } else { r.to_string() }
+    };
+    let mut tracks = String::new();
+    for o in project.objects.iter().filter(|o| !o.keys.is_empty() && o.sculpted.is_none()) {
+        let _ = write!(tracks, "\t{{ name = {}, cylinder = {}, keys = {{\n", lua_string(&o.name), o.shape == Shape::Cylinder);
+        for k in &o.keys {
+            let size = roblox_size(o, k.size);
+            let values = [k.t, k.pos.x, k.pos.y, k.pos.z, k.rot.x, k.rot.y, k.rot.z, size.x, size.y, size.z];
+            let values: Vec<String> = values.into_iter().map(number).collect();
+            let _ = writeln!(tracks, "\t\t{{ {} }},", values.join(", "));
+        }
+        tracks.push_str("\t} },\n");
+    }
+    format!(
+        r#"-- Animation "{name}" made in Axion. Keep this Script inside the model it came with.
+local RunService = game:GetService("RunService")
+local model = script.Parent
+
+local LENGTH = {length}
+local LOOP = {looping}
+-- Roblox cylinders lie along X, Axion's along Y.
+local CYLINDER = CFrame.new(0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1)
+
+-- Each key is {{time, x, y, z, rotX, rotY, rotZ, sizeX, sizeY, sizeZ}}, angles in degrees.
+local tracks = {{
+{tracks}}}
+
+local parts = {{}}
+for _, track in ipairs(tracks) do
+	local part = model:FindFirstChild(track.name)
+	if part then
+		table.insert(parts, {{ part = part, track = track }})
+	end
+end
+
+local function sample(keys, t)
+	local first = keys[1]
+	local last = keys[#keys]
+	if t <= first[1] then return first end
+	if t >= last[1] then return last end
+	for i = 2, #keys do
+		local b = keys[i]
+		if t <= b[1] then
+			local a = keys[i - 1]
+			local k = (t - a[1]) / (b[1] - a[1])
+			local out = {{ t }}
+			for j = 2, 10 do
+				out[j] = a[j] + (b[j] - a[j]) * k
+			end
+			return out
+		end
+	end
+	return last
+end
+
+local function pose(entry, t)
+	local v = sample(entry.track.keys, t)
+	local frame = CFrame.new(v[2], v[3], v[4])
+		* CFrame.fromOrientation(math.rad(v[5]), math.rad(v[6]), math.rad(v[7]))
+	if entry.track.cylinder then
+		frame = frame * CYLINDER
+	end
+	entry.part.Size = Vector3.new(v[8], v[9], v[10])
+	entry.part.CFrame = frame
+end
+
+local clock = 0
+RunService.Heartbeat:Connect(function(dt)
+	clock = clock + dt
+	if clock > LENGTH then
+		if LOOP then
+			clock = clock % LENGTH
+		else
+			clock = LENGTH
+		end
+	end
+	for _, entry in ipairs(parts) do
+		pose(entry, clock)
+	end
+end)
+"#,
+        name = lua_comment(&project.name),
+        length = number(project.length),
+        looping = project.looping,
+        tracks = tracks,
+    )
+}
+
+/// Text safe to put on a Lua comment line.
+fn lua_comment(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
 }
 
 pub fn obj(project: &Project, meshes: &[Mesh], mtl_name: &str) -> (String, String) {
@@ -216,7 +358,7 @@ pub fn glb(project: &Project, meshes: &[Mesh]) -> Vec<u8> {
         nodes.push(json!({"name": o.name, "mesh": gl_meshes.len() - 1}));
     }
 
-    let mut doc = json!({"asset": {"version": "2.0", "generator": "Blend-rust"}, "scene": 0});
+    let mut doc = json!({"asset": {"version": "2.0", "generator": "Axion"}, "scene": 0});
     if nodes.is_empty() {
         doc["scenes"] = json!([{}]);
     } else {
