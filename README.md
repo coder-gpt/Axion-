@@ -6,6 +6,8 @@ A small 3D modeling and sculpting app written in Rust. It runs on Android and iO
 - **Shapes:** Block, Ball, Cylinder, Wedge.
 - **Tools:** Select, Move, Rotate, Resize (free or per axis, with snapping) and Sculpt
   (Draw, Carve, Inflate, Smooth, Grab, mirror X). Undo and redo.
+- **AI control:** an MCP client such as Claude can add and edit shapes (the **AI** button).
+  The relay server is in [`mcp/`](mcp/).
 - **Export:** `.rbxmx`, `.obj`, `.stl`, `.glb`, project backup.
 
 ## Run

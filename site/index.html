@@ -15,7 +15,7 @@
   </div>
   <nav>
     <a href="#download">Download</a><a href="#start">Getting started</a><a href="#tools">Tools</a>
-    <a href="#roblox">Roblox export</a><a href="#notes">Release notes</a><a href="#about">About</a>
+    <a href="#roblox">Roblox export</a><a href="#ai">AI control</a><a href="#notes">Release notes</a><a href="#about">About</a>
   </nav>
 </header>
 <main>
@@ -65,9 +65,21 @@
     <li><code>.stl</code> is for 3D printing and <code>.glb</code> for other 3D programs.</li>
   </ul>
 
+  <h2 id="ai">AI control</h2>
+  <p>An AI app that supports remote MCP connectors, such as Claude, can build in your open project.</p>
+  <ol>
+    <li>Open a project, tap <b>AI</b> and tick <i>Let an AI edit this project</i>.</li>
+    <li>Tap <b>Copy link</b>.</li>
+    <li>In Claude, open the connector settings, add a custom connector and paste the link.</li>
+    <li>Put Blend-rust and Claude side by side (split screen or a floating window), then ask, for example, <i>"build a small house in Blend-rust"</i>.</li>
+  </ol>
+  <p>The AI can add, move, resize, rotate, recolor, rename and delete shapes. It can't sculpt. <b>Undo</b> takes its changes back.</p>
+  <p>The link works like a password: anyone who has it can edit your project while AI control is on. <b>New link</b> cancels the old one. While it is on, the project's object list passes through a relay server.</p>
+
   <h2 id="notes">Release notes</h2>
   <h3>Latest</h3>
   <ul>
+    <li>AI control: an AI app can add, move, recolor and delete shapes in your open project.</li>
     <li>Editor-style start screen and layout, with orange selection outlines.</li>
     <li>Names are typed with the phone's keyboard.</li>
     <li>New app icon, and in-app updates on Android.</li>

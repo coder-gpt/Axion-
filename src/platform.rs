@@ -252,6 +252,67 @@ mod android {
         })
     }
 
+    pub fn post_json(url: &str, body: &str) -> Result<String> {
+        with_java("reach the AI server", |env, _| {
+            let url = env.new_string(url)?;
+            let url = env.new_object("java/net/URL", "(Ljava/lang/String;)V", &[JValue::Object(&url)])?;
+            let connection = env.call_method(&url, "openConnection", "()Ljava/net/URLConnection;", &[])?.l()?;
+            for setter in ["setConnectTimeout", "setReadTimeout"] {
+                env.call_method(&connection, setter, "(I)V", &[JValue::Int(15_000)])?;
+            }
+            let method = env.new_string("POST")?;
+            env.call_method(&connection, "setRequestMethod", "(Ljava/lang/String;)V", &[JValue::Object(&method)])?;
+            env.call_method(&connection, "setDoOutput", "(Z)V", &[JValue::Bool(1)])?;
+            let key = env.new_string("Content-Type")?;
+            let value = env.new_string("application/json")?;
+            env.call_method(
+                &connection,
+                "setRequestProperty",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(&key), JValue::Object(&value)],
+            )?;
+            let output = env.call_method(&connection, "getOutputStream", "()Ljava/io/OutputStream;", &[])?.l()?;
+            let bytes = env.byte_array_from_slice(body.as_bytes())?;
+            env.call_method(&output, "write", "([B)V", &[JValue::Object(&bytes)])?;
+            env.call_method(&output, "close", "()V", &[])?;
+            if env.call_method(&connection, "getResponseCode", "()I", &[])?.i()? != 200 {
+                return Ok(None);
+            }
+            let input = env.call_method(&connection, "getInputStream", "()Ljava/io/InputStream;", &[])?.l()?;
+            let mut reply = Vec::new();
+            drain(env, &input, |env, buffer, n| {
+                if reply.len() < 1_000_000 {
+                    let mut chunk = vec![0i8; n as usize];
+                    env.get_byte_array_region(buffer, 0, &mut chunk)?;
+                    reply.extend(chunk.into_iter().map(|b| b as u8));
+                }
+                Ok(())
+            })?;
+            Ok(Some(String::from_utf8_lossy(&reply).into_owned()))
+        })
+    }
+
+    pub fn copy_to_clipboard(text: &str) -> Result<()> {
+        with_java("copy", |env, activity| {
+            let service = env.new_string("clipboard")?;
+            let manager = env
+                .call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&service)])?
+                .l()?;
+            let label = env.new_string("Blend-rust")?;
+            let text = env.new_string(text)?;
+            let clip = env
+                .call_static_method(
+                    "android/content/ClipData",
+                    "newPlainText",
+                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                    &[JValue::Object(&label), JValue::Object(&text)],
+                )?
+                .l()?;
+            env.call_method(&manager, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::Object(&clip)])?;
+            Ok(Some(()))
+        })
+    }
+
     pub fn open_url(url: &str) -> Result<()> {
         with_java("open the link", |env, activity| {
             let url = env.new_string(url)?;
@@ -299,4 +360,46 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub use android::{download_and_install, fetch_text, open_url, poll_keyboard, save_files, show_keyboard};
+pub use android::{copy_to_clipboard, download_and_install, fetch_text, open_url, poll_keyboard, post_json, save_files, show_keyboard};
+
+/// Desktop and iOS. Android uses its own Java networking above.
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn post_json(url: &str, body: &str) -> Result<String, String> {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .build()
+        .into();
+    let mut reply = agent
+        .post(url)
+        .header("content-type", "application/json")
+        .send(body)
+        .map_err(|e| e.to_string())?;
+    reply.body_mut().read_to_string().map_err(|e| e.to_string())
+}
+
+/// The browser build isn't published, so it has no AI control.
+#[cfg(target_arch = "wasm32")]
+pub fn post_json(_: &str, _: &str) -> Result<String, String> {
+    Err("not available in the browser".into())
+}
+
+pub fn copy_text(ctx: &eframe::egui::Context, text: &str) {
+    // egui's own clipboard does nothing on phones.
+    #[cfg(target_os = "android")]
+    let _ = (ctx, copy_to_clipboard(text));
+    #[cfg(target_os = "ios")]
+    {
+        let _ = ctx;
+        let text = objc2_foundation::NSString::from_str(text);
+        // SAFETY: called from the UI thread with a live string.
+        unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard().setString(Some(&text)) };
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    ctx.copy_text(text.to_owned());
+}

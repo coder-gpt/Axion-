@@ -1,0 +1,8 @@
+name = "blend-rust-mcp"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "blend-rust-mcp"
+database_id = "3377cbac-7c49-4306-8ee9-3f1a700f8fb9"

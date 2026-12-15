@@ -163,6 +163,7 @@ impl App {
             Page::Notes => {
                 ui.strong(format!("Version {}", update::CURRENT));
                 for line in [
+                    "AI control: let an AI app build in your project (the AI button).",
                     "New start screen and editor layout.",
                     "Names are typed with your phone's keyboard.",
                     "New app icon.",

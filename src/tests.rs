@@ -106,3 +106,29 @@ fn updates_only_offer_newer_builds() {
     assert!(parse(r#"{"version":"0.1.5","apk":"https://elsewhere/x.apk"}"#).is_err());
     assert!(parse("<html>404</html>").is_err());
 }
+
+#[test]
+fn ai_commands_edit_the_project() {
+    use crate::ai::{apply, describe, new_key};
+    use serde_json::json;
+    let mut p = Project::new("ai".into(), Template::Empty);
+    let add = json!({"objects": [
+        {"shape": "Block", "name": "Wall", "position": [0, 2, 0], "size": [8, 4, 1], "color": "#ff8800"},
+        {"shape": "Block", "name": "Wall", "position": [0, 2, 8], "size": [8, 4, 1]},
+    ]});
+    assert_eq!(apply(&mut p, "add_objects", &add).unwrap(), "Added 2: Wall, Wall 1");
+    assert_eq!(p.objects[0].color, [255, 136, 0]);
+    assert_eq!(describe(&p)[0]["color"], "#ff8800");
+
+    apply(&mut p, "update_object", &json!({"name": "Wall 1", "new_name": "Back", "rotation": [0, 90, 0]})).unwrap();
+    assert_eq!(p.objects[1].name, "Back");
+    assert!(apply(&mut p, "update_object", &json!({"name": "Roof"})).is_err());
+    assert!(apply(&mut p, "add_objects", &json!({"objects": [{"shape": "Ball", "size": [0, 1, 1]}]})).is_err());
+
+    apply(&mut p, "delete_objects", &json!({"names": ["Wall", "Back"]})).unwrap();
+    assert!(p.objects.is_empty());
+
+    let key = new_key();
+    assert_eq!(key.len(), 32);
+    assert_ne!(key, new_key());
+}

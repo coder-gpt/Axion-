@@ -1,5 +1,6 @@
 //! Shared by the desktop/web binary and the Android library.
 
+mod ai;
 mod app;
 mod export;
 mod icons;

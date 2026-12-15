@@ -1,5 +1,6 @@
 //! App state and the editor screen.
 
+use crate::ai::Ai;
 use crate::export::{export, Format};
 use crate::icons::{icon_button, Icon};
 use crate::keyboard::name_field;
@@ -15,6 +16,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 const STORAGE_KEY: &str = "projects";
 const LAST_KEY: &str = "last_project";
+const AI_KEY: &str = "ai_key";
 pub const ORANGE: Color32 = Color32::from_rgb(255, 160, 40);
 const AXIS_COLORS: [(Axis, &str, Color32); 3] = [
     (Axis::X, "X", Color32::from_rgb(230, 76, 92)),
@@ -74,6 +76,7 @@ pub struct Editor {
     undo: Vec<Vec<Object>>,
     redo: Vec<Vec<Object>>,
     show_panel: bool,
+    show_ai: bool,
 }
 
 impl Editor {
@@ -93,6 +96,7 @@ impl Editor {
             undo: Vec::new(),
             redo: Vec::new(),
             show_panel: false,
+            show_ai: false,
         }
     }
 
@@ -102,6 +106,20 @@ impl Editor {
             self.undo.remove(0);
         }
         self.redo.clear();
+    }
+
+    /// Records an outside change so Undo can take it back.
+    pub fn remember(&mut self, before: Vec<Object>, count: usize) {
+        self.undo.push(before);
+        if self.undo.len() > 40 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.selected = self.selected.filter(|&i| i < count);
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
     fn step_history(&mut self, p: &mut Project, redo: bool) {
@@ -133,6 +151,7 @@ pub struct App {
     pub update: update::Shared,
     /// The version the user chose "Later" for.
     pub skipped: Option<String>,
+    ai: Ai,
 }
 
 /// Blender-like greys, a blue accent and finger-sized controls.
@@ -195,6 +214,7 @@ impl App {
             logo,
             update,
             skipped: None,
+            ai: Ai::new(cc.storage.and_then(|s| s.get_string(AI_KEY)).unwrap_or_default()),
         }
     }
 
@@ -336,6 +356,10 @@ impl App {
                 if !wide {
                     ui.toggle_value(&mut ed.show_panel, "Scene");
                 }
+                if cfg!(not(target_arch = "wasm32")) {
+                    let label = if self.ai.enabled { "AI on" } else { "AI" };
+                    ui.toggle_value(&mut ed.show_ai, label);
+                }
             });
         });
 
@@ -383,12 +407,52 @@ impl App {
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| viewport(ui, ed, project, library, &mut self.texture));
 
+        if ed.show_ai {
+            ai_window(ui.ctx(), &mut self.ai, &mut ed.show_ai);
+        }
+        self.ai.tick(ui.ctx(), project, ed);
+
         if leave {
+            // AI control is only for the project it was turned on in.
+            self.ai.set_enabled(false);
             self.editor = None;
             self.page = Page::Splash;
             self.message.clear();
         }
     }
+}
+
+/// The AI control switch and the private link for the MCP connector.
+fn ai_window(ctx: &egui::Context, ai: &mut Ai, open: &mut bool) {
+    egui::Window::new("AI control")
+        .open(open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(300.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            let mut on = ai.enabled;
+            if ui.checkbox(&mut on, "Let an AI edit this project").changed() {
+                ai.set_enabled(on);
+            }
+            if !ai.enabled {
+                ui.weak("Off. Nothing can change your project.");
+                return;
+            }
+            ui.label(&ai.status);
+            ui.add(egui::Label::new(egui::RichText::new(ai.link()).monospace().size(11.0)).wrap());
+            ui.horizontal(|ui| {
+                if ui.button("Copy link").clicked() {
+                    platform::copy_text(ui.ctx(), &ai.link());
+                    ai.status = "Link copied".into();
+                }
+                if ui.button("New link").clicked() {
+                    ai.renew();
+                }
+            });
+            ui.weak("Add the link in Claude as a custom connector. Anyone who has it can edit, so keep it private.");
+            ui.weak("Keep this app on screen while the AI works, for example in split screen.");
+        });
 }
 
 fn mode_menu(ui: &mut egui::Ui, ed: &mut Editor) {
@@ -903,6 +967,7 @@ impl eframe::App for App {
         if let Ok(text) = serde_json::to_string(&self.projects) {
             storage.set_string(STORAGE_KEY, text);
         }
+        storage.set_string(AI_KEY, self.ai.key.clone());
         storage.set_string(LAST_KEY, self.last.map_or_else(String::new, |i| i.to_string()));
     }
 
