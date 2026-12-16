@@ -31,6 +31,12 @@
       <a href="#download">Download</a>
       <a href="#start">Getting started</a>
       <a href="#tools">Tools</a>
+      <a href="#shapes">Shapes</a>
+      <a href="#meshedit">Mesh editing</a>
+      <a href="#render">Renders</a>
+      <a href="#effects">Particles</a>
+      <a href="#textures">Textures</a>
+      <a href="#live">Live</a>
       <a href="#roblox">Roblox export</a>
       <a href="#animate">Animation</a>
       <a href="#physics">Physics</a>
@@ -102,6 +108,108 @@
       </div>
     </section>
 
+    <section id="shapes">
+      <h2>Shapes and camera <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>Add</b>. Besides the four Roblox parts there is a <b>Mesh</b> menu, and a <b>Camera</b>.</p>
+      <div class="obj-grid">
+        <figure class="obj"><img src="img/icon-plane.png" alt="Plane icon" width="80" height="80" loading="lazy"><figcaption>Plane</figcaption></figure>
+        <figure class="obj"><img src="img/icon-cube.png" alt="Cube icon" width="80" height="80" loading="lazy"><figcaption>Cube</figcaption></figure>
+        <figure class="obj"><img src="img/icon-circle.png" alt="Circle icon" width="80" height="80" loading="lazy"><figcaption>Circle</figcaption></figure>
+        <figure class="obj"><img src="img/icon-uv-sphere.png" alt="UV Sphere icon" width="80" height="80" loading="lazy"><figcaption>UV Sphere</figcaption></figure>
+        <figure class="obj"><img src="img/icon-ico-sphere.png" alt="Ico Sphere icon" width="80" height="80" loading="lazy"><figcaption>Ico Sphere</figcaption></figure>
+        <figure class="obj"><img src="img/icon-cylinder.png" alt="Cylinder icon" width="80" height="80" loading="lazy"><figcaption>Cylinder</figcaption></figure>
+        <figure class="obj"><img src="img/icon-cone.png" alt="Cone icon" width="80" height="80" loading="lazy"><figcaption>Cone</figcaption></figure>
+        <figure class="obj"><img src="img/icon-torus.png" alt="Torus icon" width="80" height="80" loading="lazy"><figcaption>Torus</figcaption></figure>
+        <figure class="obj"><img src="img/icon-grid.png" alt="Grid icon" width="80" height="80" loading="lazy"><figcaption>Grid</figcaption></figure>
+        <figure class="obj"><img src="img/icon-capsule.png" alt="Capsule icon" width="80" height="80" loading="lazy"><figcaption>Capsule</figcaption></figure>
+        <figure class="obj"><img src="img/icon-camera.png" alt="Camera icon" width="80" height="80" loading="lazy"><figcaption>Camera</figcaption></figure>
+      </div>
+      <figure class="shot"><img src="img/add-menu.jpg" alt="The Add menu with the Mesh submenu" loading="lazy"><figcaption>The Add menu, with a picture next to every shape.</figcaption></figure>
+      <ul>
+        <li>Mesh shapes are normal, editable objects: sculpt them, edit their vertices, add modifiers.</li>
+        <li>The <b>Camera</b> object has a field of view and a <b>Look through camera</b> button. <b>View, Render image</b> renders through it.</li>
+        <li>Mesh shapes and cameras are not part of the Roblox model export. A note says so. They do go into OBJ, STL and glTF (cameras excepted).</li>
+      </ul>
+    </section>
+
+    <section id="meshedit">
+      <h2>Mesh editing and modifiers <span class="badge-new">NEW</span></h2>
+      <h3>Edit mode</h3>
+      <p>Pick the <b>Edit</b> chip, tap an object, then choose <b>Vertex</b>, <b>Edge</b> or <b>Face</b> and tap to select (tap again to deselect). Drag the orange ring to move the selection; pick Rotate or Resize on the left to turn or scale it, and X, Y or Z to lock an axis.</p>
+      <figure class="shot"><img src="img/edit-extrude.jpg" alt="A cube face extruded upwards in Edit mode" loading="lazy"><figcaption>Select a face, tap <b>Extrude</b>, drag it out.</figcaption></figure>
+      <ul>
+        <li><b>Extrude</b> pushes the selected faces out, with walls joining them to the rest.</li>
+        <li><b>Subdivide</b> splits the selected faces (everything if nothing is selected) without leaving gaps.</li>
+        <li><b>Delete</b> removes the selected faces. <b>All</b> and <b>None</b> do what they say. Undo covers every step.</li>
+        <li>Faces are triangles, so a square face is two. Vertex dots are shown for meshes up to about 1500 triangles.</li>
+      </ul>
+      <h3>Modifiers</h3>
+      <p>Select an object, tap <b>Scene</b> and find <b>Modifiers</b>. They change what you see and export, not the mesh underneath, so you can switch them off or remove them any time.</p>
+      <figure class="shot"><img src="img/modifiers.jpg" alt="A cube, a subdivided cube, a twisted cube, a smoothed torus and arrayed cones" loading="lazy"><figcaption>Left to right: plain cube, Subdivision Surface, Twist, Smooth, Array.</figcaption></figure>
+      <ul>
+        <li><b>Subdivision Surface</b>: rounds the shape off, 1 to 3 levels.</li>
+        <li><b>Mirror</b>: adds the reflection across X, Y or Z, joined at the middle.</li>
+        <li><b>Array</b>: repeats the object, spaced by a multiple of its own size.</li>
+        <li><b>Solidify</b>: gives flat surfaces a thickness.</li>
+        <li><b>Smooth</b>: relaxes bumps. <b>Twist</b>: turns the shape along an axis.</li>
+        <li>Results stop growing at about 120,000 triangles to keep the phone responsive.</li>
+      </ul>
+    </section>
+
+    <section id="render">
+      <h2>Realistic renders <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>View, Render image</b>. Axion draws a still picture with real light: a sun with soft shadows, your point lights, reflections on <b>Metal</b>, <b>Glass</b> and <b>Ice</b>, and <b>Neon</b> that glows and lights what is near it. Pick Draft, Good or Best, then <b>Save PNG</b>.</p>
+      <figure class="shot wide"><img src="img/render.jpg" alt="A render with a metal ball, glowing neon torus, glass cube and brick block" loading="lazy"><figcaption>Rendered in Axion: metal, glowing neon, glass, a brick texture and soft shadows.</figcaption></figure>
+      <div class="callout"><p>It renders through your <b>Camera</b> object (or the current view if there is none). It runs on the phone's processor, so Best takes a while; Cancel stops it. It is a ray tracer for stills, not the live viewport. Particle effects are not drawn in renders, and the web preview can't render.</p></div>
+    </section>
+
+    <section id="effects">
+      <h2>Glowing particles <span class="badge-new">NEW</span></h2>
+      <p>Add an <b>Effect</b> component: <b>Fire</b>, <b>Smoke</b>, <b>Magic</b>, <b>Rain</b>, <b>Snow</b>, <b>Sparkles</b> or <b>Particles</b>. They play in the viewport as soft glowing sprites.</p>
+      <div class="shots">
+        <figure class="shot"><img src="img/fx-fire.jpg" alt="Fire on a block" loading="lazy"><figcaption>Fire</figcaption></figure>
+        <figure class="shot"><img src="img/fx-magic.jpg" alt="Magic particles spiralling up" loading="lazy"><figcaption>Magic</figcaption></figure>
+        <figure class="shot"><img src="img/fx-snow.jpg" alt="Snow falling" loading="lazy"><figcaption>Snow</figcaption></figure>
+      </div>
+      <div class="callout"><p>The viewport preview is drawn by the app's own renderer, not on the graphics chip, and the sprites are drawn over the scene (they are not hidden behind objects). In the Roblox export, Magic, Rain, Snow and Particles become a <code>ParticleEmitter</code> with matching settings; Fire, Smoke and Sparkles use Roblox's own effects. Rain and Snow fall downwards from the object, so put a flat part high up.</p></div>
+    </section>
+
+    <section id="textures">
+      <h2>Texture editor <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>View, Texture editor</b> (or <b>Texture editor</b> in an object's Scene panel).</p>
+      <div class="shots two">
+        <figure class="shot"><img src="img/texture-editor.jpg" alt="The texture editor generating bricks" loading="lazy"><figcaption>Paint with a brush, or make a pattern.</figcaption></figure>
+        <figure class="shot"><img src="img/texture-applied.jpg" alt="A block wearing a brick texture" loading="lazy"><figcaption>Apply it to the selected object.</figcaption></figure>
+      </div>
+      <ul>
+        <li>Make textures of 64, 128 or 256 pixels. Paint with a round brush (hard or soft), Fill, or Undo the last stroke.</li>
+        <li>Pattern maker: Checker, Stripes, Dots, Bricks, Wood, Marble, Noise and Gradient, with two colours and a scale. They tile.</li>
+        <li>In an object's panel pick the <b>Texture</b> and how many <b>Repeats</b>. It shows in the viewport and in renders.</li>
+        <li><b>Save PNG</b> writes the image out. Textures are saved with the project (and with Backup).</li>
+      </ul>
+      <div class="callout"><p>There is no UV unwrapping: the image is projected onto each surface from its main direction, so curved shapes can show seams. Textures are not part of the Roblox, OBJ, STL or glTF exports yet (Roblox needs the image uploaded to your account first).</p></div>
+    </section>
+
+    <section id="live">
+      <h2>Live editing with friends <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>Live</b>, then <b>Start a room</b>. Send the room code to a friend; they tap <b>Live</b>, paste it under <i>Join with a code</i> and tap <b>Join</b>. You see the same scene, and each other's changes arrive every second or two. The window also has chat and a list of who is here.</p>
+      <figure class="shot illustration">
+        <div class="mock" aria-label="Illustration of the Live window">
+          <div class="mock-title">Live editing</div>
+          <div class="mock-code">k3f9x2m8a1q7z5tb</div>
+          <div class="mock-people">Ann, Bob, Cleo</div>
+          <div class="mock-chat"><b>Bob</b> I'm adding the roof<br><b>Ann</b> nice, I'll do the windows<br><b>Cleo</b> on it</div>
+        </div>
+        <figcaption>Illustration of the Live window (not a screenshot).</figcaption>
+      </figure>
+      <ul>
+        <li>Changes merge object by object. If two people change the <i>same</i> object at the same moment, the later sync wins for that object.</li>
+        <li>Joining replaces your project's objects with the room's scene. <b>Undo</b> brings yours back.</li>
+        <li>Nothing syncs while you are dragging something or running Sim.</li>
+      </ul>
+      <div class="callout"><p>The room code works like a password: anyone who has it can edit and chat. Rooms go through the relay server and are deleted after a week of no use. A shared scene can be up to 900 KB. It needs an internet connection and the app, not the web preview. The relay must be updated for Live to work (see the repository's <code>mcp/README.md</code>).</p></div>
+    </section>
+
     <section id="roblox">
       <h2>Roblox export</h2>
       <p>Tap <b>Export</b>. On Android files go to <code>Downloads/Axion</code>; on iOS, to Axion's folder in the Files app. One unit is one stud.</p>
@@ -139,7 +247,7 @@
       <ul>
         <li><b>Lights</b>: point or spot, with colour, brightness and range.</li>
         <li><b>Sounds</b>: paste a Roblox sound ID, set volume and loop.</li>
-        <li><b>Effects</b>: fire, smoke, sparkles, particles.</li>
+        <li><b>Effects</b>: fire, smoke, sparkles, particles, magic, rain and snow (see Glowing particles above).</li>
         <li><b>Scripts</b>: type Lua that runs on that part. It opens a big text box with your keyboard.</li>
       </ul>
       <p>They all become children of the part in the exported <code>.rbxmx</code>.</p>
@@ -164,6 +272,13 @@
       <h2>Release notes</h2>
       <h3>Latest</h3>
       <ul class="styled-list">
+        <li>New mesh shapes (Plane, Cube, Circle, UV and Ico Sphere, Cylinder, Cone, Torus, Grid, Capsule) and a Camera object.</li>
+        <li>Edit mode: vertex, edge and face selection, extrude, subdivide, delete and transform.</li>
+        <li>Modifiers: Subdivision Surface, Mirror, Array, Solidify, Smooth and Twist.</li>
+        <li>Render image: light, shadows, metal, glass and glow, saved as PNG.</li>
+        <li>Magic, Rain and Snow effects with a glowing preview.</li>
+        <li>Texture editor: paint, pattern maker, apply to objects.</li>
+        <li>Live editing with friends, with chat.</li>
         <li>Physics (Anchored, material, bounce, a Sim preview) and components (lights, sounds, effects, scripts), exported to Roblox.</li>
         <li>Axion: new name, icon and look. Animate mode with a timeline, and Roblox animation export.</li>
         <li>AI control: an AI app can add, move, recolor and delete shapes in your open project.</li>

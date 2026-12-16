@@ -443,3 +443,155 @@ fn textures_round_trip_and_tile() {
     }
     assert!(effects.contains("Snow"));
 }
+
+#[test]
+fn live_merge_keeps_both_sides() {
+    use crate::live::merge;
+    use serde_json::json;
+    let o = |n: &str, x: f64| json!({"name": n, "x": x});
+    let base = json!({"objects": [o("A", 0.0), o("B", 0.0)], "length": 2.0});
+    // I moved A and added C; they moved B and deleted nothing.
+    let local = json!({"objects": [o("A", 1.0), o("B", 0.0), o("C", 0.0)], "length": 2.0});
+    let server = json!({"objects": [o("A", 0.0), o("B", 5.0)], "length": 4.0});
+    let m = merge(&base, &local, &server, "Me");
+    let names: Vec<_> = m["objects"].as_array().unwrap().iter().map(|o| (o["name"].as_str().unwrap().to_string(), o["x"].as_f64().unwrap())).collect();
+    assert_eq!(names, vec![("A".into(), 1.0), ("B".into(), 5.0), ("C".into(), 0.0)]);
+    assert_eq!(m["length"], json!(4.0), "their setting stays when I didn't change it");
+    // They deleted A (which I didn't touch): it goes. I deleted B (which they edited): it stays.
+    let local = json!({"objects": [o("A", 0.0)], "length": 2.0});
+    let server = json!({"objects": [o("B", 9.0)], "length": 2.0});
+    let m = merge(&base, &local, &server, "Me");
+    let list = m["objects"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["name"], "B");
+    // Two people each add "New": both survive.
+    let base = json!({"objects": []});
+    let m = merge(&base, &json!({"objects": [o("New", 1.0)]}), &json!({"objects": [o("New", 2.0)]}), "Me");
+    assert_eq!(m["objects"].as_array().unwrap().len(), 2);
+    assert_eq!(m["objects"][1]["name"], "New (Me)");
+}
+
+/// Two apps through a real relay. Run with BLEND_MCP_URL=http://localhost:8799 at build time:
+/// `BLEND_MCP_URL=http://localhost:8799 cargo test live_two_apps -- --ignored`
+#[test]
+#[ignore]
+fn live_two_apps() {
+    use crate::app::Editor;
+    use crate::live::{new_code, Live};
+    use crate::scene::{Project, Template};
+    let ctx = eframe::egui::Context::default();
+    let code = new_code();
+    let (mut a, mut b) = (Live::new(), Live::new());
+    a.name = "Ann".into();
+    b.name = "Bob".into();
+    let mut pa = Project::new("A".into(), Template::Block);
+    let mut pb = Project::new("B".into(), Template::Empty);
+    let (mut ea, mut eb) = (Editor::new(0), Editor::new(0));
+    a.join(code.clone());
+    let mut step = |a: &mut Live, p: &mut Project, e: &mut Editor| {
+        a.tick(&ctx, p, e);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    };
+    for _ in 0..40 {
+        step(&mut a, &mut pa, &mut ea);
+    }
+    b.join(code);
+    for _ in 0..80 {
+        step(&mut a, &mut pa, &mut ea);
+        step(&mut b, &mut pb, &mut eb);
+    }
+    assert_eq!(pb.objects.len(), 1, "Bob received Ann's block: {}", b.status);
+    pb.add(crate::mesh::Shape::Ball);
+    pa.objects[0].pos.x += 3.0;
+    b.draft = "hi Ann".into();
+    b.say();
+    for _ in 0..160 {
+        step(&mut a, &mut pa, &mut ea);
+        step(&mut b, &mut pb, &mut eb);
+    }
+    assert_eq!(pa.objects.len(), 2, "Ann received Bob's ball");
+    assert_eq!(pb.objects[0].pos.x, pa.objects[0].pos.x, "Bob received Ann's move");
+    assert!(a.chat.iter().any(|l| l.text == "hi Ann" && l.who == "Bob"));
+    assert_eq!(a.members.len(), 2);
+}
+
+/// Icons for the Add menu (raw RGBA) and website (PNG). Set AXION_ICON_OUT to a folder.
+#[test]
+fn make_icons() {
+    use crate::math::v3;
+    use crate::mesh::{Primitive, Shape};
+    use crate::raytrace::*;
+    use crate::scene::{Material, Project, Template};
+    let Ok(dir) = std::env::var("AXION_ICON_OUT") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = crate::scene::Library::new();
+    let mut jobs: Vec<(String, Option<Primitive>, Shape)> = Primitive::ALL.iter().map(|p| (p.name().to_lowercase().replace(' ', "-"), Some(*p), Shape::Mesh)).collect();
+    jobs.push(("camera".into(), None, Shape::Camera));
+    jobs.push(("block".into(), None, Shape::Block));
+    jobs.push(("ball".into(), None, Shape::Ball));
+    jobs.push(("wedge".into(), None, Shape::Wedge));
+    jobs.push(("cylinder-part".into(), None, Shape::Cylinder));
+    for (name, prim, shape) in jobs {
+        let mut p = Project::new("Icon".into(), Template::Empty);
+        match prim {
+            Some(pr) => p.add_primitive(pr),
+            None => p.add(shape),
+        }
+        let o = p.objects.last_mut().unwrap();
+        if shape == Shape::Camera {
+            o.shape = Shape::Mesh;
+            o.sculpted = Some(Shape::Camera.mesh());
+        }
+        o.pos = v3(0.0, 0.0, 0.0);
+        o.rot = if shape == Shape::Camera { v3(0.0, 140.0, 0.0) } else { v3(0.0, 0.0, 0.0) };
+        let s = if shape == Shape::Camera { 3.2 } else if matches!(prim, Some(Primitive::Plane | Primitive::Grid | Primitive::Circle)) { 2.4 } else { 1.7 };
+        o.size = v3(s, s, s);
+        o.color = if shape == Shape::Camera { [150, 160, 175] } else { [232, 110, 50] };
+        o.material = Material::SmoothPlastic;
+        let scene = Scene::build(&p, &lib, false);
+        let cam = Cam { eye: v3(3.2, 2.6, 4.3), forward: v3(-3.2, -2.5, -4.3), up: v3(0.0, 1.0, 0.0), fov: 38.0 };
+        let big = render_icon(&scene, cam, 160, 4);
+        std::fs::write(format!("{dir}/{name}.png"), png(&big, 160, 160)).unwrap();
+        let small = render_icon(&scene, cam, 48, 6);
+        std::fs::write(format!("{dir}/{name}.rgba"), small).unwrap();
+    }
+}
+
+/// Website picture of the modifiers (set AXION_RENDER_OUT).
+#[test]
+fn showcase_modifiers() {
+    use crate::math::v3;
+    use crate::mesh::{Primitive, Shape};
+    use crate::modifiers::{Axis3, Kind, Modifier};
+    use crate::raytrace::*;
+    use crate::scene::{Material, Project, Template};
+    let Ok(dir) = std::env::var("AXION_RENDER_OUT") else { return };
+    let mut p = Project::new("Mods".into(), Template::Empty);
+    let mut add = |p: &mut Project, prim: Primitive, at: (f32, f32, f32), color: [u8; 3], mods: Vec<Kind>| {
+        p.add_primitive(prim);
+        let o = p.objects.last_mut().unwrap();
+        o.pos = v3(at.0, at.1, at.2);
+        o.size = v3(2.0, 2.0, 2.0);
+        o.rot = v3(0.0, 25.0, 0.0);
+        o.color = color;
+        o.material = Material::SmoothPlastic;
+        o.modifiers = mods.into_iter().map(Modifier::new).collect();
+    };
+    add(&mut p, Primitive::Cube, (-6.0, 1.0, 0.0), [235, 120, 60], vec![]);
+    add(&mut p, Primitive::Cube, (-3.0, 1.0, 0.0), [235, 120, 60], vec![Kind::Subdivision { levels: 3 }]);
+    add(&mut p, Primitive::Cube, (0.0, 1.0, 0.0), [90, 170, 235], vec![Kind::Twist { axis: Axis3::Y, angle: 140.0 }, Kind::Subdivision { levels: 2 }]);
+    add(&mut p, Primitive::Torus, (3.2, 1.0, 0.0), [120, 220, 150], vec![Kind::Smooth { factor: 0.5, passes: 3 }]);
+    add(&mut p, Primitive::Cone, (6.2, 1.0, 0.0), [240, 210, 90], vec![Kind::Array { count: 3, offset: crate::math::v3(0.0, 0.0, 1.3) }]);
+    p.add(Shape::Camera);
+    let c = p.objects.last_mut().unwrap();
+    c.pos = v3(0.0, 5.0, 12.0);
+    c.rot = v3(16.0, 0.0, 0.0);
+    c.fov = 55.0;
+    let lib = crate::scene::Library::new();
+    let scene = Scene::build(&p, &lib, true);
+    let (w, h, _) = Quality::Good.size();
+    let job = Job::new(w, h);
+    render(&scene, scene_camera(&p, None).unwrap(), Quality::Good, &job);
+    let px = job.result.lock().unwrap().take().unwrap();
+    std::fs::write(format!("{dir}/modifiers.png"), png(&px, w, h)).unwrap();
+}

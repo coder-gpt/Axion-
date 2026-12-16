@@ -603,3 +603,35 @@ pub fn png(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     chunk(&mut out, b"IEND", &[]);
     out
 }
+
+/// A small picture of one object on a transparent background (menu and website icons).
+pub fn render_icon(scene: &Scene, cam: Cam, size: usize, samples: usize) -> Vec<u8> {
+    let forward = cam.forward.norm();
+    let right = forward.cross(cam.up).norm();
+    let up = right.cross(forward);
+    let half = (cam.fov.to_radians() * 0.5).tan();
+    let mut out = Vec::with_capacity(size * size * 4);
+    let mut rng = Rng(0x1234_5679);
+    for y in 0..size {
+        for x in 0..size {
+            let (mut c, mut hits) = (V3::default(), 0.0_f32);
+            for s in 0..samples {
+                let (jx, jy) = ((s as f32 + 0.5) / samples as f32, rng.next());
+                let px = ((x as f32 + jx) / size as f32 * 2.0 - 1.0) * half;
+                let py = (1.0 - (y as f32 + jy) / size as f32 * 2.0) * half;
+                let dir = (forward + right * px + up * py).norm();
+                if scene.closest(cam.eye, dir, 1e9).is_some() {
+                    let mut glow = V3::default();
+                    c = c + scene.trace(cam.eye, dir, 0, &mut rng, &mut glow);
+                    hits += 1.0;
+                }
+            }
+            let rgb = if hits > 0.0 { c * (1.0 / hits) } else { V3::default() };
+            for v in [rgb.x, rgb.y, rgb.z] {
+                out.push(((1.0 - (-v * 1.15).exp()).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+            }
+            out.push((hits / samples as f32 * 255.0 + 0.5) as u8);
+        }
+    }
+    out
+}

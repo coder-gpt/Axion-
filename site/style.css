@@ -531,3 +531,20 @@ footer { padding-top: 48px; padding-bottom: 56px; }
 .tm { font-size: 0.4em; vertical-align: super; margin-left: 2px; color: var(--dim); -webkit-text-fill-color: var(--dim); }
 
 html, body { overflow-x: clip; }
+
+/* Feature showcase */
+.shot { margin: 18px 0; }
+.shot img { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface); }
+.shot figcaption { margin-top: 8px; color: var(--dim); font-size: 0.9rem; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.shots .shot { margin: 8px 0; }
+.shots.two { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.obj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; margin: 18px 0; }
+.obj { margin: 0; text-align: center; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 6px 8px; }
+.obj img { width: 72px; height: 72px; object-fit: contain; }
+.obj figcaption { margin-top: 4px; font-size: 0.85rem; color: var(--dim); }
+.mock { max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.mock-title { font-weight: 600; margin-bottom: 8px; }
+.mock-code { font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; color: var(--dim); }
+.mock-people { margin: 6px 0 10px; color: #ff6a1a; }
+.mock-chat { font-size: 0.92rem; line-height: 1.6; border-top: 1px solid var(--line); padding-top: 8px; }

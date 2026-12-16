@@ -10,6 +10,8 @@ const ONLINE_MS = 15000;   // the app counts as connected this long after its la
 const WAIT_MS = 700;       // how often a tool call looks for the app's answer
 const WAITS = 28;          // about 20 s, and well inside the free plan's query limit
 const MAX_BODY = 256 * 1024;
+const LIVE_MAX = 900 * 1024;   // a shared scene, as text
+const LIVE_ONLINE_MS = 15000;  // a collaborator counts as present this long after their last sync
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const MATERIALS = ["Plastic", "SmoothPlastic", "Neon", "Wood", "Concrete", "Brick", "Metal", "Grass", "Ice", "Glass"];
@@ -181,9 +183,9 @@ async function sha256(value) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function readJson(request) {
+async function readJson(request, limit = MAX_BODY) {
   const body = await request.text();
-  if (body.length > MAX_BODY) throw new Error("too large");
+  if (body.length > limit) throw new Error("too large");
   return JSON.parse(body);
 }
 
@@ -220,6 +222,81 @@ async function poll(env, session, body) {
     ).bind(...commands.map((c) => c.id)).run();
   }
   return json({ commands });
+}
+
+// ---- live rooms: several people editing one scene, with chat ----
+
+const cleanName = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 24) || "Player";
+
+// The room code is the only secret. A sync does three things: pushes the sender's scene (accepted only
+// if it was based on the newest revision), posts a chat line, and returns what is new.
+async function live(env, room, body) {
+  const now = Date.now();
+  let row = await env.DB.prepare("SELECT rev, scene FROM live_rooms WHERE id = ?").bind(room).first();
+  if (!row) {
+    // Tidy up rooms nobody has used for a week.
+    const old = (await env.DB.prepare("SELECT id FROM live_rooms WHERE updated < ? LIMIT 20").bind(now - 7 * 86400000).all()).results;
+    for (const { id } of old) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM live_chat WHERE room = ?").bind(id),
+        env.DB.prepare("DELETE FROM live_members WHERE room = ?").bind(id),
+        env.DB.prepare("DELETE FROM live_rooms WHERE id = ?").bind(id),
+      ]);
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO live_rooms (id, rev, scene, updated) VALUES (?, 0, '', ?)").bind(room, now).run();
+    row = (await env.DB.prepare("SELECT rev, scene FROM live_rooms WHERE id = ?").bind(room).first()) ?? { rev: 0, scene: "" };
+  }
+
+  const name = cleanName(body.name);
+  const clientRev = Number.isInteger(body.rev) ? body.rev : -1;
+  let rev = row.rev;
+  let accepted = false;
+  if (typeof body.scene === "string" && clientRev === row.rev) {
+    let ok = body.scene.length > 0 && body.scene.length <= LIVE_MAX;
+    if (ok) {
+      try {
+        ok = typeof JSON.parse(body.scene) === "object";
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      // Only the newest revision wins; a stale writer is told to merge first.
+      const done = await env.DB.prepare("UPDATE live_rooms SET rev = rev + 1, scene = ?, updated = ? WHERE id = ? AND rev = ?")
+        .bind(body.scene, now, room, row.rev).run();
+      if (done.meta.changes) {
+        rev = row.rev + 1;
+        accepted = true;
+      } else {
+        row = await env.DB.prepare("SELECT rev, scene FROM live_rooms WHERE id = ?").bind(room).first();
+        rev = row.rev;
+      }
+    }
+  }
+
+  if (typeof body.say === "string" && body.say.trim()) {
+    await env.DB.prepare("INSERT INTO live_chat (room, who, text, at) VALUES (?, ?, ?, ?)")
+      .bind(room, name, body.say.trim().slice(0, 500), now).run();
+    await env.DB.prepare(
+      "DELETE FROM live_chat WHERE room = ? AND id <= COALESCE((SELECT id FROM live_chat WHERE room = ? ORDER BY id DESC LIMIT 1 OFFSET 200), 0)",
+    ).bind(room, room).run();
+  }
+
+  // Presence: written at most every 5 seconds per person, to stay inside the free write limit.
+  const me = await env.DB.prepare("SELECT seen FROM live_members WHERE room = ? AND name = ?").bind(room, name).first();
+  if (!me || now - me.seen > 5000) {
+    await env.DB.prepare("INSERT OR REPLACE INTO live_members (room, name, seen) VALUES (?, ?, ?)").bind(room, name, now).run();
+  }
+  const members = (await env.DB.prepare("SELECT name FROM live_members WHERE room = ? AND seen > ? ORDER BY name LIMIT 30")
+    .bind(room, now - LIVE_ONLINE_MS).all()).results.map((m) => m.name);
+
+  const since = Number.isInteger(body.since) ? body.since : -1;
+  let chat = since < 0
+    ? (await env.DB.prepare("SELECT id, who, text, at FROM live_chat WHERE room = ? ORDER BY id DESC LIMIT 30").bind(room).all()).results.reverse()
+    : (await env.DB.prepare("SELECT id, who, text, at FROM live_chat WHERE room = ? AND id > ? ORDER BY id LIMIT 50").bind(room, since).all()).results;
+
+  const stale = !accepted && clientRev !== rev;
+  return json({ rev, accepted, scene: stale ? row.scene : undefined, chat, members });
 }
 
 // ---- the AI side ----
@@ -288,6 +365,17 @@ async function mcp(env, session, message) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    const room = path.match(/^\/live\/([a-z0-9]{12,40})\/sync$/);
+    if (room) {
+      if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+      let body;
+      try {
+        body = await readJson(request, LIVE_MAX + 4096);
+      } catch {
+        return json({ error: "Could not read the request, or the scene is too large." }, 400);
+      }
+      return live(env, room[1], body ?? {});
+    }
     const match = path.match(/^\/(mcp|app)\/([A-Za-z0-9_-]{32,128})(\/poll)?$/);
     if (!match || (match[1] === "app") !== Boolean(match[3])) {
       return new Response("Axion MCP server", { status: path === "/" ? 200 : 404 });

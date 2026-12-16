@@ -37,4 +37,26 @@ assert.equal(added.isError, false);
 assert.equal((await call("add_objects", { objects: [{ shape: "Cone", position: [0, 0, 0], size: [1, 1, 1] }] })).isError, true);
 assert.equal(seen.length, 1, "bad input must never reach the app");
 running = false; await app;
+
+// Live rooms: two people and a stale writer.
+const room = "r" + "abc123".repeat(3);
+const sync = (body) => post(`/live/${room}/sync`, body);
+const first = (await sync({ rev: -1, name: "Ann", since: -1 })).body;
+assert.equal(first.rev, 0);
+assert.equal(first.scene, "", "a new room is empty");
+const pushed = (await sync({ rev: 0, name: "Ann", since: -1, scene: JSON.stringify({ objects: [{ name: "A" }] }), say: "hello" })).body;
+assert.equal(pushed.accepted, true);
+assert.equal(pushed.rev, 1);
+const join = (await sync({ rev: -1, name: "Bob", since: -1 })).body;
+assert.equal(JSON.parse(join.scene).objects[0].name, "A", "joiners receive the scene");
+assert.equal(join.chat[0].text, "hello");
+assert.deepEqual(join.members, ["Ann", "Bob"]);
+const bob = (await sync({ rev: 1, name: "Bob", since: join.chat.at(-1).id, scene: JSON.stringify({ objects: [{ name: "A" }, { name: "B" }] }) })).body;
+assert.equal(bob.accepted, true);
+const stale = (await sync({ rev: 1, name: "Ann", since: 0, scene: JSON.stringify({ objects: [] }) })).body;
+assert.equal(stale.accepted, false, "a stale writer is refused");
+assert.equal(JSON.parse(stale.scene).objects.length, 2, "and receives the newest scene");
+assert.equal((await sync({ rev: 2, name: "Ann", since: 99 })).body.scene, undefined, "nothing new, nothing sent");
+assert.equal((await fetch(`${base}/live/short/sync`, { method: "POST", body: "{}" })).status, 404);
+assert.equal((await post(`/live/${room}/sync`, { rev: 2, name: "Ann", scene: "not json" })).body.accepted, false);
 console.log("all checks passed");

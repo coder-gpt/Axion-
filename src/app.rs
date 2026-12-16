@@ -13,6 +13,7 @@ use crate::modifiers::{Axis3, Kind, Modifier};
 use crate::raytrace::{self, Cam, Job, Quality, Scene};
 use crate::render::TexMap;
 use crate::texture::{Pattern, Texture};
+use crate::live::{self, Live};
 use crate::particles;
 use std::sync::Arc;
 use crate::platform;
@@ -114,6 +115,7 @@ pub struct Editor {
     edit: EditState,
     render: RenderUi,
     tex: TexUi,
+    live_open: bool,
 }
 
 /// The texture editor window.
@@ -140,8 +142,8 @@ impl Default for TexUi {
         TexUi {
             open: false,
             current: 0,
-            color: [230, 120, 40],
-            color2: [60, 40, 30],
+            color: [200, 196, 186],
+            color2: [168, 68, 48],
             radius: 6.0,
             soft: false,
             pattern: Pattern::Bricks,
@@ -170,7 +172,7 @@ pub struct RenderUi {
 }
 
 impl Editor {
-    fn new(project: usize) -> Self {
+    pub fn new(project: usize) -> Self {
         Editor {
             project,
             camera: Camera::default(),
@@ -193,6 +195,7 @@ impl Editor {
             edit: EditState { select: SelMode::Vertex, op: Op::Move, sel: Selection::new() },
             render: RenderUi::default(),
             tex: TexUi::default(),
+            live_open: false,
         }
     }
 
@@ -216,6 +219,20 @@ impl Editor {
 
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// Dragging or simulating: the scene must not change underneath.
+    pub fn busy(&self) -> bool {
+        self.drag.is_some() || self.sim.is_some()
+    }
+
+    pub fn selected_name(&self, project: &Project) -> Option<String> {
+        self.selected.and_then(|i| project.objects.get(i)).map(|o| o.name.clone())
+    }
+
+    pub fn select_named(&mut self, project: &Project, name: Option<String>) {
+        self.selected = name.and_then(|n| project.objects.iter().position(|o| o.name == n));
+        self.edit.sel.clear();
     }
 
     /// Whether an object is being moved, rotated or resized by hand right now.
@@ -270,10 +287,12 @@ pub struct App {
     pub message: String,
     texture: Option<egui::TextureHandle>,
     pub logo: egui::TextureHandle,
+    icons: Icons,
     pub update: update::Shared,
     /// The version the user chose "Later" for.
     pub skipped: Option<String>,
     ai: Ai,
+    live: Live,
 }
 
 impl App {
@@ -310,6 +329,8 @@ impl App {
             logo,
             update,
             skipped: None,
+            live: Live::new(),
+            icons: load_icons(&cc.egui_ctx),
             ai: Ai::new(cc.storage.and_then(|s| s.get_string(AI_KEY)).unwrap_or_default()),
         }
     }
@@ -388,6 +409,7 @@ impl App {
         let Some(ed) = self.editor.as_mut() else { return };
         let project = &mut self.projects[ed.project];
         let library = &self.library;
+        let icons = &self.icons;
         let message = &mut self.message;
         let logo = egui::Image::new((self.logo.id(), Vec2::splat(30.0))).corner_radius(8);
         let wide = ui.available_width() > 800.0;
@@ -424,7 +446,8 @@ impl App {
                 });
                 ui.menu_button("Add", |ui| {
                     for shape in Shape::ALL {
-                        if ui.button(shape.name()).clicked() {
+                        let key = if shape == Shape::Cylinder { "cylinder-part".to_string() } else { shape.name().to_lowercase() };
+                        if icon_item(ui, icons, &key, shape.name()).clicked() {
                             ed.checkpoint(project);
                             project.add(shape);
                             ed.selected = Some(project.objects.len() - 1);
@@ -433,7 +456,7 @@ impl App {
                     }
                     ui.menu_button("Mesh", |ui| {
                         for p in Primitive::ALL {
-                            if ui.button(p.name()).clicked() {
+                            if icon_item(ui, icons, &p.name().to_lowercase().replace(' ', "-"), p.name()).clicked() {
                                 ed.checkpoint(project);
                                 project.add_primitive(p);
                                 ed.selected = Some(project.objects.len() - 1);
@@ -441,7 +464,7 @@ impl App {
                             }
                         }
                     });
-                    if ui.button("Camera").clicked() {
+                    if icon_item(ui, icons, "camera", "Camera").clicked() {
                         ed.checkpoint(project);
                         project.add(Shape::Camera);
                         ed.selected = Some(project.objects.len() - 1);
@@ -616,6 +639,11 @@ impl App {
                         .then(|| ed.show_panel = !ed.show_panel);
                 }
                 if cfg!(not(target_arch = "wasm32")) {
+                    let label = if self.live.active { if self.live.unread && !ed.live_open { "Live *" } else { "Live" } } else { "Live" };
+                    if ui.add(egui::Button::new(label).min_size(size).selected(self.live.active)).clicked() {
+                        ed.live_open = !ed.live_open;
+                        self.live.unread = false;
+                    }
                     let label = if self.ai.enabled { "AI on" } else { "AI" };
                     let button = egui::Button::new(label).min_size(size).selected(ed.show_ai);
                     if ui.add(button).clicked() {
@@ -633,16 +661,96 @@ impl App {
         if ed.tex.open {
             texture_window(ui.ctx(), ed, project);
         }
+        if ed.live_open {
+            live_window(ui.ctx(), &mut self.live, &mut ed.live_open);
+        }
         self.ai.tick(ui.ctx(), project, ed);
+        self.live.tick(ui.ctx(), project, ed);
 
         if leave {
             // AI control is only for the project it was turned on in.
             self.ai.set_enabled(false);
+            self.live.leave();
             self.editor = None;
             self.page = Page::Splash;
             self.message.clear();
         }
     }
+}
+
+/// Share the scene with friends and chat.
+fn live_window(ctx: &egui::Context, live: &mut Live, open: &mut bool) {
+    live.unread = false;
+    egui::Window::new("Live editing")
+        .open(open)
+        .collapsible(false)
+        .default_width(300.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            if !live.active {
+                ui.weak("Edit this scene together. Whoever starts the room shares its code; anyone with the code can join and edit.");
+                ui.horizontal(|ui| {
+                    ui.label("Your name");
+                    let mut name = live.name.clone();
+                    crate::keyboard::name_field(ui, &mut name, "Your name");
+                    live.name = name.chars().take(24).collect();
+                });
+                if ui.button("Start a room").clicked() {
+                    let code = live::new_code();
+                    if !code.is_empty() {
+                        live.join(code);
+                    }
+                }
+                ui.separator();
+                ui.label("Join with a code");
+                let mut typed = std::mem::take(&mut live.draft);
+                crate::keyboard::name_field(ui, &mut typed, "Room code");
+                typed = typed.trim().to_lowercase();
+                let ok = live::valid_code(&typed);
+                if ui.add_enabled(ok, egui::Button::new("Join")).clicked() {
+                    live.join(typed.clone());
+                    typed.clear();
+                }
+                live.draft = typed;
+                ui.weak("Joining replaces this project's objects with the shared scene. Undo brings yours back.");
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(&live.code).monospace().size(12.0));
+                if ui.small_button("Copy").clicked() {
+                    platform::copy_text(ui.ctx(), &live.code);
+                }
+            });
+            ui.weak("Anyone with this code can edit. Share it only with people you trust.");
+            ui.label(&live.status);
+            if !live.members.is_empty() {
+                ui.label(egui::RichText::new(live.members.join(", ")).color(theme::RUST));
+            }
+            ui.separator();
+            egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).show(ui, |ui| {
+                for line in &live.chat {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(&line.who).strong());
+                        ui.label(&line.text);
+                    });
+                }
+                if live.chat.is_empty() {
+                    ui.weak("No messages yet.");
+                }
+            });
+            ui.horizontal(|ui| {
+                let mut draft = std::mem::take(&mut live.draft);
+                let response = crate::keyboard::name_field(ui, &mut draft, "Message");
+                live.draft = draft;
+                let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Send").clicked() || enter {
+                    live.say();
+                }
+            });
+            if ui.button("Leave room").clicked() {
+                live.leave();
+            }
+        });
 }
 
 /// The AI control switch and the private link for the MCP connector.
@@ -720,7 +828,7 @@ fn texture_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
         .default_width(320.0)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.0).clamp(160.0, 560.0)).show(ui, |ui| {
                 t.current = t.current.min(project.textures.len().saturating_sub(1));
                 ui.horizontal_wrapped(|ui| {
                     for (i, tex) in project.textures.iter().enumerate() {
@@ -768,7 +876,7 @@ fn texture_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
                     }
                     t.dirty = false;
                 }
-                let side = ui.available_width().min(300.0);
+                let side = ui.available_width().min(220.0);
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
                 if let Some(h) = &t.handle {
                     ui.painter().image(h.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
@@ -1564,7 +1672,7 @@ fn edit_overlay(painter: &egui::Painter, ed: &Editor, project: &Project, view: &
     let world = meshedit::world_verts(o);
     let screen: Vec<Option<Pos2>> = world.iter().map(|&p| view.project(p)).collect();
     let sel = &ed.edit.sel;
-    let light = m.tris.len() <= 6000;
+    let light = m.tris.len() <= 1500;
     let closed = m.is_closed();
     let normal = sculpt::normals(&world, &m.tris);
     let facing = |i: usize| !closed || normal[i].dot(view.eye - world[i]) > 0.0;
@@ -1736,6 +1844,43 @@ fn modifiers_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(eg
         }
     });
     structural
+}
+
+/// Small pictures for the Add menu, rendered by the same ray tracer as Render image.
+const ICONS: [(&str, &[u8]); 15] = [
+    ("plane", include_bytes!("../assets/icons/plane.rgba")),
+    ("cube", include_bytes!("../assets/icons/cube.rgba")),
+    ("circle", include_bytes!("../assets/icons/circle.rgba")),
+    ("uv-sphere", include_bytes!("../assets/icons/uv-sphere.rgba")),
+    ("ico-sphere", include_bytes!("../assets/icons/ico-sphere.rgba")),
+    ("cylinder", include_bytes!("../assets/icons/cylinder.rgba")),
+    ("cone", include_bytes!("../assets/icons/cone.rgba")),
+    ("torus", include_bytes!("../assets/icons/torus.rgba")),
+    ("grid", include_bytes!("../assets/icons/grid.rgba")),
+    ("capsule", include_bytes!("../assets/icons/capsule.rgba")),
+    ("camera", include_bytes!("../assets/icons/camera.rgba")),
+    ("block", include_bytes!("../assets/icons/block.rgba")),
+    ("ball", include_bytes!("../assets/icons/ball.rgba")),
+    ("wedge", include_bytes!("../assets/icons/wedge.rgba")),
+    ("cylinder-part", include_bytes!("../assets/icons/cylinder-part.rgba")),
+];
+
+pub type Icons = std::collections::HashMap<&'static str, egui::TextureHandle>;
+
+fn load_icons(ctx: &egui::Context) -> Icons {
+    ICONS
+        .iter()
+        .filter(|(_, px)| px.len() == 48 * 48 * 4)
+        .map(|(name, px)| (*name, ctx.load_texture(format!("icon-{name}"), egui::ColorImage::from_rgba_unmultiplied([48, 48], px), egui::TextureOptions::LINEAR)))
+        .collect()
+}
+
+/// A menu entry with its picture in front.
+fn icon_item(ui: &mut egui::Ui, icons: &Icons, key: &str, label: &str) -> egui::Response {
+    match icons.get(key) {
+        Some(t) => ui.add(egui::Button::image_and_text(egui::Image::new((t.id(), Vec2::splat(22.0))), label)),
+        None => ui.button(label),
+    }
 }
 
 /// Colour as drawn: see-through objects fade towards the background, neon ones glow.
