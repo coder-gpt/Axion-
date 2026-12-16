@@ -3,6 +3,7 @@
 use crate::math::{v3, M3, V3};
 use crate::mesh::{Mesh, Primitive, Shape};
 use crate::modifiers::Modifier;
+use crate::texture::Texture;
 use serde::{Deserialize, Serialize};
 
 /// One animation keyframe: where the object is at time `t` (seconds).
@@ -51,6 +52,16 @@ pub struct Object {
     /// Camera objects: vertical field of view in degrees.
     #[serde(default = "default_fov")]
     pub fov: f32,
+    /// Name of one of the project's textures.
+    #[serde(default)]
+    pub texture: Option<String>,
+    /// Texture repeats per 4 studs.
+    #[serde(default = "default_tex_scale")]
+    pub tex_scale: f32,
+}
+
+fn default_tex_scale() -> f32 {
+    1.0
 }
 
 fn default_fov() -> f32 {
@@ -124,10 +135,13 @@ pub enum Effect {
     Smoke,
     Sparkles,
     Particles,
+    Magic,
+    Rain,
+    Snow,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 4] = [Effect::Fire, Effect::Smoke, Effect::Sparkles, Effect::Particles];
+    pub const ALL: [Effect; 7] = [Effect::Fire, Effect::Smoke, Effect::Sparkles, Effect::Particles, Effect::Magic, Effect::Rain, Effect::Snow];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -135,6 +149,9 @@ impl Effect {
             Effect::Smoke => "Smoke",
             Effect::Sparkles => "Sparkles",
             Effect::Particles => "Particles",
+            Effect::Magic => "Magic",
+            Effect::Rain => "Rain",
+            Effect::Snow => "Snow",
         }
     }
 }
@@ -206,6 +223,8 @@ impl Object {
             components: Vec::new(),
             modifiers: Vec::new(),
             fov: default_fov(),
+            texture: None,
+            tex_scale: 1.0,
         }
     }
 
@@ -336,6 +355,8 @@ pub struct Project {
     pub length: f32,
     #[serde(default = "default_loop")]
     pub looping: bool,
+    #[serde(default)]
+    pub textures: Vec<Texture>,
 }
 
 fn default_length() -> f32 {
@@ -356,7 +377,7 @@ pub enum Template {
 
 impl Project {
     pub fn new(name: String, template: Template) -> Self {
-        let mut p = Project { name, objects: Vec::new(), length: default_length(), looping: true };
+        let mut p = Project { name, objects: Vec::new(), length: default_length(), looping: true, textures: Vec::new() };
         match template {
             Template::Empty => {}
             Template::Block => p.add(Shape::Block),

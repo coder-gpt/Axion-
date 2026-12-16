@@ -13,7 +13,7 @@ const MAX_BODY = 256 * 1024;
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const MATERIALS = ["Plastic", "SmoothPlastic", "Neon", "Wood", "Concrete", "Brick", "Metal", "Grass", "Ice", "Glass"];
-const COMPONENTS = ["PointLight", "SpotLight", "Sound", "Fire", "Smoke", "Sparkles", "Particles", "Script"];
+const COMPONENTS = ["PointLight", "SpotLight", "Sound", "Fire", "Smoke", "Sparkles", "Particles", "Magic", "Rain", "Snow", "Script"];
 
 const vec = (description) => ({
   type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description,

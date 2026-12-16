@@ -10,6 +10,11 @@ use crate::math::{v3, V3};
 use crate::mesh::{Mesh, Primitive, Shape};
 use crate::meshedit::{self, Op, SelMode, Selection};
 use crate::modifiers::{Axis3, Kind, Modifier};
+use crate::raytrace::{self, Cam, Job, Quality, Scene};
+use crate::render::TexMap;
+use crate::texture::{Pattern, Texture};
+use crate::particles;
+use std::sync::Arc;
 use crate::platform;
 use crate::render::{pick, Camera, Canvas, Hit, View};
 use crate::scene::{Component, Effect, Library, Material, Object, Project, Template};
@@ -107,6 +112,61 @@ pub struct Editor {
     /// Running physics preview. Objects change while it runs; Reset puts them back.
     sim: Option<Sim>,
     edit: EditState,
+    render: RenderUi,
+    tex: TexUi,
+}
+
+/// The texture editor window.
+pub struct TexUi {
+    open: bool,
+    current: usize,
+    color: [u8; 3],
+    color2: [u8; 3],
+    radius: f32,
+    soft: bool,
+    pattern: Pattern,
+    cells: u32,
+    seed: u32,
+    size: u32,
+    last: Option<Pos2>,
+    backup: Option<Texture>,
+    handle: Option<egui::TextureHandle>,
+    dirty: bool,
+    status: String,
+}
+
+impl Default for TexUi {
+    fn default() -> Self {
+        TexUi {
+            open: false,
+            current: 0,
+            color: [230, 120, 40],
+            color2: [60, 40, 30],
+            radius: 6.0,
+            soft: false,
+            pattern: Pattern::Bricks,
+            cells: 6,
+            seed: 1,
+            size: 128,
+            last: None,
+            backup: None,
+            handle: None,
+            dirty: true,
+            status: String::new(),
+        }
+    }
+}
+
+/// The "Render image" window.
+#[derive(Default)]
+pub struct RenderUi {
+    open: bool,
+    quality: Option<Quality>,
+    job: Option<Arc<Job>>,
+    texture: Option<egui::TextureHandle>,
+    size: (usize, usize),
+    pixels: Vec<u8>,
+    status: String,
 }
 
 impl Editor {
@@ -131,6 +191,8 @@ impl Editor {
             clock: Clock::default(),
             sim: None,
             edit: EditState { select: SelMode::Vertex, op: Op::Move, sel: Selection::new() },
+            render: RenderUi::default(),
+            tex: TexUi::default(),
         }
     }
 
@@ -565,6 +627,12 @@ impl App {
         if ed.show_ai {
             ai_window(ui.ctx(), &mut self.ai, &mut ed.show_ai);
         }
+        if ed.render.open {
+            render_window(ui.ctx(), ed, project, library);
+        }
+        if ed.tex.open {
+            texture_window(ui.ctx(), ed, project);
+        }
         self.ai.tick(ui.ctx(), project, ed);
 
         if leave {
@@ -629,6 +697,258 @@ fn view_menu(ui: &mut egui::Ui, ed: &mut Editor, project: &Project) {
     if ui.button("Reset view").clicked() {
         ed.camera = Camera::default();
         ui.close();
+    }
+    ui.separator();
+    if ui.button("Render image...").clicked() {
+        ed.render.open = true;
+        ui.close();
+    }
+    if ui.button("Texture editor...").clicked() {
+        ed.tex.open = true;
+        ui.close();
+    }
+}
+
+/// Paint textures by hand or generate bricks, wood, marble and more, then put them on objects.
+fn texture_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
+    let mut open = true;
+    let selected = ed.selected;
+    let t = &mut ed.tex;
+    egui::Window::new("Texture editor")
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(320.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                t.current = t.current.min(project.textures.len().saturating_sub(1));
+                ui.horizontal_wrapped(|ui| {
+                    for (i, tex) in project.textures.iter().enumerate() {
+                        if ui.selectable_label(t.current == i, &tex.name).clicked() {
+                            t.current = i;
+                            t.dirty = true;
+                            t.backup = None;
+                        }
+                    }
+                    if ui.button("+ New").clicked() {
+                        let mut n = project.textures.len() + 1;
+                        while project.textures.iter().any(|x| x.name == format!("Texture {n}")) {
+                            n += 1;
+                        }
+                        project.textures.push(Texture::new(format!("Texture {n}"), t.size, [200, 200, 200]));
+                        t.current = project.textures.len() - 1;
+                        t.dirty = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("New size");
+                    for s in [64, 128, 256] {
+                        ui.selectable_value(&mut t.size, s, format!("{s}"));
+                    }
+                });
+                if project.textures.get(t.current).is_none() {
+                    ui.weak("No textures yet. Tap + New.");
+                    return;
+                }
+                let old_name = project.textures[t.current].name.clone();
+                let mut name = old_name.clone();
+                crate::keyboard::name_field(ui, &mut name, "Texture name");
+                if name != old_name && !name.is_empty() && !project.textures.iter().any(|x| x.name == name) {
+                    project.textures[t.current].name = name.clone();
+                    for o in project.objects.iter_mut().filter(|o| o.texture.as_deref() == Some(old_name.as_str())) {
+                        o.texture = Some(name.clone());
+                    }
+                }
+                let tex = &mut project.textures[t.current];
+                if t.dirty || t.handle.is_none() {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([tex.size as usize, tex.size as usize], &tex.rgba);
+                    match &mut t.handle {
+                        Some(h) => h.set(image, egui::TextureOptions::NEAREST),
+                        None => t.handle = Some(ctx.load_texture("texture-editor", image, egui::TextureOptions::NEAREST)),
+                    }
+                    t.dirty = false;
+                }
+                let side = ui.available_width().min(300.0);
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
+                if let Some(h) = &t.handle {
+                    ui.painter().image(h.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                }
+                if response.drag_started() || response.clicked() {
+                    t.backup = Some(tex.clone());
+                    t.last = None;
+                }
+                if response.dragged() || response.clicked() {
+                    if let Some(at) = response.interact_pointer_pos() {
+                        let px = |p: Pos2| ((p.x - rect.min.x) / side * tex.size as f32, (p.y - rect.min.y) / side * tex.size as f32);
+                        let to = px(at);
+                        let from = t.last.map_or(to, px);
+                        let steps = (((to.0 - from.0).hypot(to.1 - from.1)) / (t.radius * 0.5).max(0.5)).ceil().max(1.0) as u32;
+                        for s in 1..=steps {
+                            let f = s as f32 / steps as f32;
+                            tex.paint(from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f, t.radius, t.color, if t.soft { 1.5 } else { 0.0 });
+                        }
+                        t.last = Some(at);
+                        t.dirty = true;
+                    }
+                }
+                if response.drag_stopped() {
+                    t.last = None;
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Brush");
+                    ui.color_edit_button_srgb(&mut t.color);
+                    ui.add(egui::Slider::new(&mut t.radius, 1.0..=40.0).text("Size"));
+                });
+                ui.checkbox(&mut t.soft, "Soft edge");
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Fill").clicked() {
+                        t.backup = Some(tex.clone());
+                        tex.fill(t.color);
+                        t.dirty = true;
+                    }
+                    if ui.add_enabled(t.backup.is_some(), egui::Button::new("Undo")).clicked() {
+                        if let Some(b) = t.backup.take() {
+                            tex.rgba = b.rgba;
+                            t.dirty = true;
+                        }
+                    }
+                });
+                ui.separator();
+                ui.strong("Make a pattern");
+                ui.horizontal_wrapped(|ui| {
+                    for p in Pattern::ALL {
+                        ui.selectable_value(&mut t.pattern, p, p.name());
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut t.color);
+                    ui.color_edit_button_srgb(&mut t.color2);
+                    ui.add(egui::Slider::new(&mut t.cells, 1..=32).text("Scale"));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Generate").clicked() {
+                        t.backup = Some(tex.clone());
+                        t.seed = t.seed.wrapping_add(1);
+                        tex.generate(t.pattern, t.color, t.color2, t.cells, t.seed);
+                        t.dirty = true;
+                    }
+                    ui.weak("Colour 1 and 2 above.");
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(selected.is_some(), egui::Button::new("Apply to selected")).clicked() {
+                        if let Some(o) = selected.and_then(|i| project.objects.get_mut(i)) {
+                            o.texture = Some(project.textures[t.current].name.clone());
+                            t.status = format!("Put on {}.", o.name);
+                        }
+                    }
+                    if ui.button("Save PNG").clicked() {
+                        let tex = &project.textures[t.current];
+                        let name = format!("{}.png", crate::scene::file_stem(&tex.name));
+                        t.status = match platform::save_files(&[(name, tex.png())]) {
+                            Ok(w) => format!("Saved: {w}"),
+                            Err(e) => format!("Could not save: {e}"),
+                        };
+                    }
+                    if ui.button("Delete").clicked() {
+                        let gone = project.textures.remove(t.current).name;
+                        for o in project.objects.iter_mut().filter(|o| o.texture.as_deref() == Some(gone.as_str())) {
+                            o.texture = None;
+                        }
+                        t.current = t.current.saturating_sub(1);
+                        t.dirty = true;
+                        t.backup = None;
+                    }
+                });
+                if !t.status.is_empty() {
+                    ui.weak(&t.status);
+                }
+            });
+        });
+    ed.tex.open = open;
+}
+
+/// Realistic still image: lights, shadows, metal, glass and glow.
+fn render_window(ctx: &egui::Context, ed: &mut Editor, project: &Project, library: &Library) {
+    let mut open = true;
+    let quality = ed.render.quality.unwrap_or(Quality::Draft);
+    let mut chosen = quality;
+    let mut start = false;
+    let mut save = false;
+    egui::Window::new("Render image")
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(320.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            let has_camera = raytrace::scene_camera(project, ed.selected).is_some();
+            ui.weak(if has_camera { "Renders through your camera object." } else { "No camera object yet, so this renders your current view." });
+            ui.horizontal_wrapped(|ui| {
+                for q in Quality::ALL {
+                    ui.selectable_value(&mut chosen, q, q.name());
+                }
+            });
+            let busy = ed.render.job.as_ref().is_some_and(|j| j.result.lock().unwrap().is_none());
+            if cfg!(target_arch = "wasm32") {
+                ui.weak("Rendering needs the app; it is switched off in the web preview.");
+            } else if busy {
+                let job = ed.render.job.clone().unwrap();
+                ui.add(egui::ProgressBar::new(job.progress()).show_percentage());
+                if ui.button("Cancel").clicked() {
+                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    ed.render.job = None;
+                }
+            } else if ui.button("Render").clicked() {
+                start = true;
+            }
+            if !ed.render.status.is_empty() {
+                ui.weak(&ed.render.status);
+            }
+            if let Some(tex) = &ed.render.texture {
+                let w = ui.available_width().min(520.0);
+                let (iw, ih) = ed.render.size;
+                ui.image((tex.id(), Vec2::new(w, w * ih as f32 / iw as f32)));
+                save = ui.button("Save PNG").clicked();
+            }
+        });
+    ed.render.quality = Some(chosen);
+    ed.render.open = open;
+    if start {
+        let scene = Scene::build(project, library, true);
+        let cam = raytrace::scene_camera(project, ed.selected).unwrap_or_else(|| {
+            let v = ed.camera.view(Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 640.0)));
+            Cam { eye: v.eye, forward: v.forward, up: v.up, fov: 50.0 }
+        });
+        let (w, h, _) = chosen.size();
+        let job = Arc::new(Job::new(w, h));
+        ed.render.job = Some(job.clone());
+        ed.render.status.clear();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            raytrace::render(&scene, cam, chosen, &job);
+            ctx2.request_repaint();
+        });
+    }
+    if let Some(job) = ed.render.job.clone() {
+        let done = job.result.lock().unwrap().take();
+        match done {
+            Some(px) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied([job.width, job.height], &px);
+                ed.render.texture = Some(ctx.load_texture("render", image, egui::TextureOptions::LINEAR));
+                ed.render.size = (job.width, job.height);
+                ed.render.pixels = px;
+                ed.render.job = None;
+            }
+            None => ctx.request_repaint(),
+        }
+    }
+    if save {
+        let (w, h) = ed.render.size;
+        let file = raytrace::png(&ed.render.pixels, w, h);
+        ed.render.status = match platform::save_files(&[("axion-render.png".to_string(), file)]) {
+            Ok(where_) => format!("Saved: {where_}"),
+            Err(e) => format!("Could not save: {e}"),
+        };
     }
 }
 
@@ -714,6 +1034,23 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             look = ui.button("Look through camera").clicked();
         }
         let modified = modifiers_section(ui, o, &mut track);
+        if o.shape != Shape::Camera {
+            ui.separator();
+            ui.strong("Texture");
+            let current = o.texture.clone().unwrap_or_else(|| "None".into());
+            egui::ComboBox::from_label("Image").selected_text(current).show_ui(ui, |ui| {
+                track(ui.selectable_value(&mut o.texture, None, "None"));
+                for t in &project.textures {
+                    track(ui.selectable_value(&mut o.texture, Some(t.name.clone()), &t.name));
+                }
+            });
+            if o.texture.is_some() {
+                track(ui.add(egui::Slider::new(&mut o.tex_scale, 0.1..=16.0).logarithmic(true).text("Repeats")));
+            }
+            if ui.button("Texture editor...").clicked() {
+                ed.tex.open = true;
+            }
+        }
         if o.shape != Shape::Camera {
             physics_section(ui, o, &mut track);
         }
@@ -826,6 +1163,9 @@ fn components_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(e
             ("Smoke", Component::Effect(Effect::Smoke)),
             ("Sparkles", Component::Effect(Effect::Sparkles)),
             ("Particles", Component::Effect(Effect::Particles)),
+            ("Magic", Component::Effect(Effect::Magic)),
+            ("Rain", Component::Effect(Effect::Rain)),
+            ("Snow", Component::Effect(Effect::Snow)),
             ("Script", Component::script()),
         ];
         for (label, component) in choices {
@@ -867,7 +1207,15 @@ fn viewport(
         canvas.line(&view, v3(-32.0, 0.0, s), v3(32.0, 0.0, s), color(AXIS_COLORS[0].2));
     }
     for (i, (o, m)) in project.objects.iter().zip(&meshes).enumerate() {
-        canvas.mesh(&view, m, shown_color(o), ed.selected == Some(i));
+        let tex = o.texture.as_ref().and_then(|name| project.textures.iter().find(|t| &t.name == name));
+        match tex {
+            Some(tex) => {
+                let r = o.rotation();
+                let local: Vec<V3> = m.verts.iter().map(|&w| r.unapply(w - o.pos)).collect();
+                canvas.mesh_tex(&view, m, shown_color(o), ed.selected == Some(i), Some(TexMap { tex, local: &local, scale: o.tex_scale }));
+            }
+            None => canvas.mesh(&view, m, shown_color(o), ed.selected == Some(i)),
+        }
     }
     canvas.outline(ORANGE);
     let image = canvas.image;
@@ -1488,6 +1836,41 @@ fn transform(o: &mut Object, start: &Object, total: Vec2, tool: Tool, axis: Axis
     }
 }
 
+/// Plays every Effect component as glowing sprites over the viewport.
+fn draw_effects(painter: &egui::Painter, project: &Project, view: &View) {
+    let time = painter.ctx().input(|i| i.time) as f32;
+    let mut any = false;
+    for o in &project.objects {
+        for c in &o.components {
+            let Component::Effect(e) = c else { continue };
+            any = true;
+            for d in particles::dots(*e, o.pos, o.size, time) {
+                let Some(p) = view.project(d.pos) else { continue };
+                let px = (d.radius / view.units_per_point(d.pos)).clamp(0.6, 90.0);
+                let [r, g, b] = d.color;
+                let tone = |a: f32| Color32::from_rgba_unmultiplied(r, g, b, (a.clamp(0.0, 1.0) * 255.0) as u8);
+                if let Some(tail) = d.tail {
+                    if let Some(q) = view.project(d.pos + tail) {
+                        painter.line_segment([p, q], Stroke::new(1.2_f32, tone(d.alpha)));
+                    }
+                    continue;
+                }
+                if d.glow {
+                    painter.circle_filled(p, px * 2.6, tone(d.alpha * 0.07));
+                    painter.circle_filled(p, px * 1.7, tone(d.alpha * 0.16));
+                    painter.circle_filled(p, px, tone(d.alpha * 0.8));
+                    painter.circle_filled(p, px * 0.45, Color32::from_rgba_unmultiplied(255, 255, 255, (d.alpha * 140.0) as u8));
+                } else {
+                    painter.circle_filled(p, px, tone(d.alpha));
+                }
+            }
+        }
+    }
+    if any {
+        painter.ctx().request_repaint();
+    }
+}
+
 /// Gizmo lines and the brush outline, drawn over the 3D image.
 fn overlay(
     painter: &egui::Painter,
@@ -1497,6 +1880,7 @@ fn overlay(
     view: &View,
     pointer: Option<Pos2>,
 ) {
+    draw_effects(painter, project, view);
     if ed.tool == Tool::Edit {
         edit_overlay(painter, ed, project, view);
         return;

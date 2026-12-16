@@ -342,3 +342,104 @@ fn modifiers_build_the_expected_shapes() {
     let off = evaluate(&cube, &[Modifier { on: false, kind: Kind::Subdivision { levels: 3 } }]);
     assert_eq!(off.tris.len(), 12);
 }
+
+/// Writes a sample render when AXION_RENDER_OUT is set (used for the website pictures).
+#[test]
+fn renders_a_scene() {
+    use crate::raytrace::*;
+    let mut project = crate::scene::Project::new("Test".into(), crate::scene::Template::Empty);
+    project.add(crate::mesh::Shape::Ball);
+    project.objects[0].material = crate::scene::Material::Metal;
+    project.objects[0].pos = crate::math::v3(0.0, 2.0, 0.0);
+    project.add(crate::mesh::Shape::Camera);
+    let cam_i = project.objects.len() - 1;
+    project.objects[cam_i].pos = crate::math::v3(0.0, 4.0, 9.0);
+    let lib = crate::scene::Library::new();
+    let scene = Scene::build(&project, &lib, true);
+    let cam = scene_camera(&project, None).unwrap();
+    let job = Job::new(96, 54);
+    render(&scene, cam, Quality::Draft, &job);
+    let px = job.result.lock().unwrap().take().unwrap();
+    assert_eq!(px.len(), 96 * 54 * 4);
+    assert!(px.chunks(4).any(|p| p[0] != p[2]), "the sky is blue-ish");
+    let file = png(&px, 96, 54);
+    assert_eq!(&file[1..4], b"PNG");
+}
+
+/// Website pictures: set AXION_RENDER_OUT to a folder to write them.
+#[test]
+fn showcase_renders() {
+    use crate::math::v3;
+    use crate::mesh::{Primitive, Shape};
+    use crate::raytrace::*;
+    use crate::scene::{Component, Material, Project, Template};
+    let Ok(dir) = std::env::var("AXION_RENDER_OUT") else { return };
+    let mut p = Project::new("Showcase".into(), Template::Empty);
+    let mut put = |p: &mut Project, shape: Shape, prim: Option<Primitive>, at: (f32, f32, f32), size: f32, color: [u8; 3], mat: Material| {
+        match prim {
+            Some(pr) => p.add_primitive(pr),
+            None => p.add(shape),
+        }
+        let o = p.objects.last_mut().unwrap();
+        o.pos = v3(at.0, at.1, at.2);
+        o.size = v3(size, size, size);
+        o.color = color;
+        o.material = mat;
+        o.rot = v3(0.0, 0.0, 0.0);
+    };
+    put(&mut p, Shape::Ball, None, (-3.2, 1.5, 0.0), 3.0, [220, 190, 120], Material::Metal);
+    put(&mut p, Shape::Mesh, Some(Primitive::Torus), (0.6, 1.2, 0.5), 3.4, [255, 60, 150], Material::Neon);
+    p.objects.last_mut().unwrap().rot = v3(70.0, 20.0, 0.0);
+    put(&mut p, Shape::Block, None, (4.0, 1.2, -0.5), 2.4, [120, 190, 255], Material::Glass);
+    put(&mut p, Shape::Mesh, Some(Primitive::Cone), (2.2, 1.0, 3.2), 2.0, [90, 200, 120], Material::SmoothPlastic);
+    p.objects.last_mut().unwrap().modifiers.push(crate::modifiers::Modifier::new(crate::modifiers::Kind::Twist { axis: crate::modifiers::Axis3::Y, angle: 120.0 }));
+    put(&mut p, Shape::Mesh, Some(Primitive::Capsule), (-1.5, 1.2, 3.6), 2.4, [240, 240, 245], Material::SmoothPlastic);
+    let mut bricks = crate::texture::Texture::new("Bricks".into(), 128, [0, 0, 0]);
+    bricks.generate(crate::texture::Pattern::Bricks, [200, 196, 185], [170, 70, 50], 6, 4);
+    p.textures.push(bricks);
+    put(&mut p, Shape::Block, None, (-6.5, 1.5, -2.0), 3.0, [255, 255, 255], Material::Plastic);
+    p.objects.last_mut().unwrap().texture = Some("Bricks".into());
+    p.add(Shape::Block);
+    let l = p.objects.last_mut().unwrap();
+    l.pos = v3(0.0, 5.0, 2.0);
+    l.size = v3(0.3, 0.3, 0.3);
+    l.transparency = 1.0;
+    l.components.push(Component::Light { spot: false, color: [255, 200, 140], brightness: 2.5, range: 18.0 });
+    p.add(Shape::Camera);
+    let c = p.objects.last_mut().unwrap();
+    c.pos = v3(2.0, 5.0, 12.5);
+    c.rot = v3(18.0, 0.0, 0.0);
+    let lib = crate::scene::Library::new();
+    let scene = Scene::build(&p, &lib, true);
+    let cam = scene_camera(&p, None).unwrap();
+    let (w, h, _) = Quality::Good.size();
+    let job = Job::new(w, h);
+    render(&scene, cam, Quality::Good, &job);
+    let px = job.result.lock().unwrap().take().unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(format!("{dir}/render.png"), png(&px, w, h)).unwrap();
+}
+
+#[test]
+fn textures_round_trip_and_tile() {
+    use crate::texture::*;
+    let mut t = Texture::new("Bricks".into(), 32, [10, 20, 30]);
+    t.generate(Pattern::Bricks, [200, 200, 200], [170, 60, 40], 4, 3);
+    t.paint(5.0, 5.0, 3.0, [255, 0, 0], 0.0);
+    assert_eq!(t.sample(5.5 / 32.0, 5.5 / 32.0), [255, 0, 0]);
+    let json = serde_json::to_string(&t).unwrap();
+    let back: Texture = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, t, "survives saving");
+    assert_eq!(t.sample(1.25, 0.5), t.sample(0.25, 0.5), "repeats");
+    for p in Pattern::ALL {
+        t.generate(p, [0, 0, 0], [255, 255, 255], 5, 1);
+        assert!(t.rgba.chunks(4).all(|p| p[3] == 255));
+    }
+    assert_eq!(&t.png()[1..4], b"PNG");
+    assert_eq!(axis_of(crate::math::v3(0.1, -0.9, 0.2)), 1);
+    let mut effects = String::new();
+    for e in crate::scene::Effect::ALL {
+        effects.push_str(e.name());
+    }
+    assert!(effects.contains("Snow"));
+}

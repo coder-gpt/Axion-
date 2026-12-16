@@ -119,6 +119,13 @@ pub fn pick(meshes: &[Mesh], origin: V3, dir: V3) -> Option<Hit> {
     best.map(|(_, h)| h)
 }
 
+/// A texture and the object-space position of every vertex, for textured drawing.
+pub struct TexMap<'a> {
+    pub tex: &'a crate::texture::Texture,
+    pub local: &'a [V3],
+    pub scale: f32,
+}
+
 pub struct Canvas {
     pub image: ColorImage,
     depth: Vec<f32>,
@@ -154,7 +161,7 @@ impl Canvas {
         }
     }
 
-    fn triangle(&mut self, p: [(f32, f32, f32); 3], color: Color32) {
+    fn triangle_with(&mut self, p: [(f32, f32, f32); 3], mut color: impl FnMut(f32, f32, f32, f32) -> Color32) {
         let [w, h] = self.image.size;
         let edge = |a: (f32, f32, f32), b: (f32, f32, f32), x: f32, y: f32| {
             (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)
@@ -174,10 +181,18 @@ impl Canvas {
                 let w1 = edge(p[2], p[0], fx, fy) / area;
                 let w2 = 1.0 - w0 - w1;
                 if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
-                    self.pixel(x, y, w0 * p[0].2 + w1 * p[1].2 + w2 * p[2].2, color);
+                    let inv_z = w0 * p[0].2 + w1 * p[1].2 + w2 * p[2].2;
+                    if inv_z > self.depth[y * w + x] {
+                        let c = color(w0, w1, w2, inv_z);
+                        self.pixel(x, y, inv_z, c);
+                    }
                 }
             }
         }
+    }
+
+    fn triangle(&mut self, p: [(f32, f32, f32); 3], color: Color32) {
+        self.triangle_with(p, |_, _, _, _| color);
     }
 
     fn to_pixel(&self, view: &View, c: V3) -> (f32, f32, f32) {
@@ -186,6 +201,11 @@ impl Canvas {
     }
 
     pub fn mesh(&mut self, view: &View, m: &Mesh, color: [u8; 3], selected: bool) {
+        self.mesh_tex(view, m, color, selected, None);
+    }
+
+    /// Like `mesh`, but with an optional texture sampled per pixel.
+    pub fn mesh_tex(&mut self, view: &View, m: &Mesh, color: [u8; 3], selected: bool, tex: Option<TexMap>) {
         let smooth = normals(&m.verts, &m.tris);
         let cam: Vec<V3> = m.verts.iter().map(|&v| view.to_camera(v)).collect();
         let light = v3(0.4, 0.8, 0.45).norm();
@@ -201,24 +221,42 @@ impl Canvas {
             let n = n.norm();
             let lit = 0.35 + 0.65 * n.dot(light).max(0.0) + 0.1 * n.dot(-view.forward).max(0.0);
             let rgb = color.map(|c| (c as f32 * lit).min(255.0) as u8);
+            let axis = tex.as_ref().map_or(0, |t| {
+                let [l0, l1, l2] = idx.map(|i| t.local[i]);
+                crate::texture::axis_of((l1 - l0).cross(l2 - l0))
+            });
             let shade = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
             self.selecting = selected;
 
             // Clip against the near plane, then fill the resulting fan.
             let tri = idx.map(|i| cam[i]);
-            let mut poly: Vec<V3> = Vec::with_capacity(4);
+            let attr = idx.map(|i| tex.as_ref().map_or(V3::default(), |t| t.local[i]));
+            let mut poly: Vec<(V3, V3)> = Vec::with_capacity(4);
             for k in 0..3 {
                 let (p, q) = (tri[k], tri[(k + 1) % 3]);
                 if p.z > NEAR {
-                    poly.push(p);
+                    poly.push((p, attr[k]));
                 }
                 if (p.z > NEAR) != (q.z > NEAR) {
-                    poly.push(p + (q - p) * ((NEAR - p.z) / (q.z - p.z)));
+                    let t = (NEAR - p.z) / (q.z - p.z);
+                    poly.push((p + (q - p) * t, attr[k] + (attr[(k + 1) % 3] - attr[k]) * t));
                 }
             }
             for k in 1..poly.len().saturating_sub(1) {
-                let pts = [poly[0], poly[k], poly[k + 1]].map(|c| self.to_pixel(view, c));
-                self.triangle(pts, shade);
+                let corners = [poly[0], poly[k], poly[k + 1]];
+                let pts = corners.map(|c| self.to_pixel(view, c.0));
+                match &tex {
+                    None => self.triangle(pts, shade),
+                    Some(t) => {
+                        let over = corners.map(|c| c.1);
+                        self.triangle_with(pts, |w0, w1, w2, inv_z| {
+                            let p = (over[0] * (w0 * pts[0].2) + over[1] * (w1 * pts[1].2) + over[2] * (w2 * pts[2].2)) * (1.0 / inv_z);
+                            let (u, v) = crate::texture::uv(p, axis, t.scale);
+                            let [r, g, b] = t.tex.sample(u, v).map(|c| (c as f32 * lit).min(255.0) as u8);
+                            Color32::from_rgb(r, g, b)
+                        });
+                    }
+                }
             }
         }
     }

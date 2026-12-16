@@ -225,13 +225,13 @@ fn write_components(out: &mut String, o: &Object, i: usize) {
                 );
             }
             Component::Effect(e) => {
-                let class = match e {
-                    Effect::Fire => "Fire",
-                    Effect::Smoke => "Smoke",
-                    Effect::Sparkles => "Sparkles",
-                    Effect::Particles => "ParticleEmitter",
+                let (class, props) = match e {
+                    Effect::Fire => ("Fire", String::new()),
+                    Effect::Smoke => ("Smoke", String::new()),
+                    Effect::Sparkles => ("Sparkles", String::new()),
+                    other => ("ParticleEmitter", emitter_properties(*other)),
                 };
-                let _ = write!(out, "<Item class=\"{class}\" referent=\"{referent}\"><Properties></Properties></Item>\n");
+                let _ = write!(out, "<Item class=\"{class}\" referent=\"{referent}\"><Properties>{props}</Properties></Item>\n");
             }
             Component::Script { name, source } => {
                 let _ = write!(
@@ -470,4 +470,20 @@ pub fn glb(project: &Project, meshes: &[Mesh]) -> Vec<u8> {
         out.extend(bin);
     }
     out
+}
+
+/// Roblox ParticleEmitter settings that match the viewport preview of each effect.
+fn emitter_properties(e: Effect) -> String {
+    // (rate, lifetime, speed, light emission, acceleration y, spread, direction token,
+    //  colour start, colour end, size start, size end, orientation)
+    let (rate, life, speed, glow, accel, spread, dir, from, to, s0, s1, orient) = match e {
+        Effect::Magic => (45.0, (1.5, 2.5), (1.0, 3.0), 1.0, 2.0, 180.0, 1, (0.8, 0.35, 1.0), (0.3, 0.9, 1.0), 0.7, 0.0, 0),
+        Effect::Rain => (220.0, (1.0, 1.3), (55.0, 65.0), 0.1, -20.0, 4.0, 4, (0.6, 0.75, 1.0), (0.6, 0.75, 1.0), 0.2, 0.2, 2),
+        Effect::Snow => (70.0, (6.0, 8.0), (2.0, 4.0), 0.3, -1.0, 25.0, 4, (1.0, 1.0, 1.0), (1.0, 1.0, 1.0), 0.35, 0.35, 0),
+        _ => (25.0, (1.0, 2.0), (4.0, 6.0), 0.5, 0.0, 180.0, 1, (1.0, 1.0, 1.0), (1.0, 1.0, 1.0), 1.0, 0.0, 0),
+    };
+    format!(
+        "<float name=\"Rate\">{rate}</float><NumberRange name=\"Lifetime\">{} {} </NumberRange><NumberRange name=\"Speed\">{} {} </NumberRange><float name=\"LightEmission\">{glow}</float><Vector3 name=\"Acceleration\"><X>0</X><Y>{accel}</Y><Z>0</Z></Vector3><Vector2 name=\"SpreadAngle\"><X>{spread}</X><Y>{spread}</Y></Vector2><token name=\"EmissionDirection\">{dir}</token><token name=\"Orientation\">{orient}</token><ColorSequence name=\"Color\">0 {} {} {} 0 1 {} {} {} 0 </ColorSequence><NumberSequence name=\"Size\">0 {s0} 0 1 {s1} 0 </NumberSequence>",
+        life.0, life.1, speed.0, speed.1, from.0, from.1, from.2, to.0, to.1, to.2
+    )
 }

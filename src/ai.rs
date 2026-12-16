@@ -251,6 +251,9 @@ fn parse_component(item: &Value) -> Result<Component, String> {
         "Smoke" => Component::Effect(Effect::Smoke),
         "Sparkles" => Component::Effect(Effect::Sparkles),
         "Particles" => Component::Effect(Effect::Particles),
+        "Magic" => Component::Effect(Effect::Magic),
+        "Rain" => Component::Effect(Effect::Rain),
+        "Snow" => Component::Effect(Effect::Snow),
         "Script" => Component::Script {
             name: item["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or("Script").chars().take(40).collect(),
             source: item["source"].as_str().unwrap_or("").chars().take(20_000).collect(),
