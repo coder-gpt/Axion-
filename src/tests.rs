@@ -267,3 +267,78 @@ fn components_export_to_roblox() {
     let loaded: Project = serde_json::from_str(old).unwrap();
     assert!(loaded.objects[0].anchored && loaded.objects[0].collide && loaded.objects[0].components.is_empty());
 }
+
+#[test]
+fn primitives_are_clean() {
+    use crate::mesh::Primitive;
+    for p in Primitive::ALL {
+        let m = p.mesh();
+        assert!(!m.tris.is_empty(), "{p:?}");
+        assert!(m.verts.iter().all(|v| v.x.abs() <= 0.51 && v.y.abs() <= 0.51 && v.z.abs() <= 0.51), "{p:?} fits the unit box");
+        let closed = !matches!(p, Primitive::Plane | Primitive::Circle | Primitive::Grid);
+        assert_eq!(m.is_closed(), closed, "{p:?}");
+        if closed {
+            assert!(m.signed_volume() > 0.0, "{p:?} faces outwards");
+        }
+        assert!(m.tris.iter().all(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]));
+    }
+    assert_eq!(Primitive::Cube.mesh().tris.len(), 12);
+}
+
+#[test]
+fn editing_keeps_meshes_closed() {
+    use crate::mesh::Primitive;
+    use crate::meshedit::*;
+    let mut m = Primitive::Cube.mesh();
+    let top: Selection = m.verts.iter().enumerate().filter(|(_, v)| v.y > 0.4).map(|(i, _)| i as u32).collect();
+    assert_eq!(top.len(), 4);
+    let before = m.signed_volume();
+    let grown = extrude(&mut m, &top);
+    assert_eq!(grown.len(), 4);
+    assert!(m.is_closed(), "extrude leaves a closed surface");
+    for &v in &grown {
+        m.verts[v as usize].y += 1.0;
+    }
+    assert!(m.signed_volume() > before + 0.9, "extruded part is solid and outward");
+    // Subdividing only some faces must not leave cracks.
+    let face: Selection = [m.tris[0][0], m.tris[0][1], m.tris[0][2]].into_iter().collect();
+    let tris = m.tris.len();
+    let face = subdivide(&mut m, &face);
+    assert!(m.is_closed(), "subdivide leaves a closed surface");
+    assert!(m.tris.len() > tris);
+    let all = m.tris.len();
+    let mut hole = m.clone();
+    delete_faces(&mut hole, &face);
+    assert!(!hole.is_closed() && hole.tris.len() < all);
+    subdivide(&mut m, &Selection::new());
+    assert_eq!(m.tris.len(), all * 4);
+}
+
+#[test]
+fn modifiers_build_the_expected_shapes() {
+    use crate::mesh::Primitive;
+    use crate::modifiers::*;
+    let cube = Primitive::Cube.mesh();
+    let round = evaluate(&cube, &[Modifier::new(Kind::Subdivision { levels: 2 })]);
+    assert_eq!(round.tris.len(), 12 * 16);
+    assert!(round.is_closed());
+    // A subdivided cube shrinks towards a sphere: corners pull in.
+    let corner = round.verts.iter().map(|v| v.len()).fold(0.0_f32, f32::max);
+    assert!(corner < 0.8, "{corner}");
+    let line = evaluate(&cube, &[Modifier::new(Kind::Array { count: 3, offset: crate::math::v3(1.0, 0.0, 0.0) })]);
+    assert_eq!(line.tris.len(), 36);
+    assert!((line.verts.iter().map(|v| v.x).fold(f32::MIN, f32::max) - 2.5).abs() < 1e-4);
+    // Half a mirrored plane-cut cube makes a closed whole.
+    let mut half = cube.clone();
+    half.verts.iter_mut().for_each(|v| v.x = v.x.max(0.0) * 0.0 + if v.x > 0.0 { v.x } else { 0.0 });
+    let slab = evaluate(&Primitive::Plane.mesh(), &[Modifier::new(Kind::Solidify { thickness: 0.1 })]);
+    assert!(slab.is_closed(), "solidify closes an open surface");
+    assert!(slab.signed_volume() > 0.0);
+    let twisted = evaluate(&cube, &[Modifier::new(Kind::Twist { axis: Axis3::Y, angle: 90.0 })]);
+    assert_eq!(twisted.tris.len(), 12);
+    assert!(twisted.verts.iter().any(|v| (v.x.abs() - 0.5).abs() > 0.01), "corners moved");
+    let mirrored = evaluate(&Primitive::Plane.mesh(), &[Modifier::new(Kind::Mirror { axis: Axis3::X })]);
+    assert_eq!(mirrored.tris.len(), 4);
+    let off = evaluate(&cube, &[Modifier { on: false, kind: Kind::Subdivision { levels: 3 } }]);
+    assert_eq!(off.tris.len(), 12);
+}

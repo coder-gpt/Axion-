@@ -42,7 +42,11 @@ pub fn export(project: &Project, lib: &Library, format: Format) -> Export {
     let stem = file_stem(&project.name);
     let mut notes = Vec::new();
     let meshes = || -> Vec<Mesh> {
-        project.objects.iter().map(|o| o.world_mesh(lib.get(o.shape))).collect()
+        project
+            .objects
+            .iter()
+            .map(|o| if o.shape == Shape::Camera { Mesh { verts: vec![], tris: vec![] } } else { o.world_mesh(lib.get(o.shape)) })
+            .collect()
     };
     let files = match format {
         Format::Roblox => vec![(format!("{stem}.rbxmx"), rbxmx(project, &mut notes, None).into_bytes())],
@@ -125,6 +129,11 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -
                 ("Part", Some(2))
             }
             Shape::Wedge => ("WedgePart", None),
+            Shape::Mesh => continue,
+            Shape::Camera => {
+                notes.push(format!("{} is a camera and was left out.", o.name));
+                continue;
+            }
         };
 
         let _ = write!(out, "<Item class=\"{class}\" referent=\"RBX{}\">\n<Properties>", i + 1);

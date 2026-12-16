@@ -1,7 +1,8 @@
 //! Projects and the objects inside them.
 
 use crate::math::{v3, M3, V3};
-use crate::mesh::{Mesh, Shape};
+use crate::mesh::{Mesh, Primitive, Shape};
+use crate::modifiers::Modifier;
 use serde::{Deserialize, Serialize};
 
 /// One animation keyframe: where the object is at time `t` (seconds).
@@ -44,6 +45,16 @@ pub struct Object {
     pub friction: f32,
     #[serde(default)]
     pub components: Vec<Component>,
+    /// Non-destructive effects, applied in order.
+    #[serde(default)]
+    pub modifiers: Vec<Modifier>,
+    /// Camera objects: vertical field of view in degrees.
+    #[serde(default = "default_fov")]
+    pub fov: f32,
+}
+
+fn default_fov() -> f32 {
+    50.0
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +204,8 @@ impl Object {
             bounce: default_bounce(),
             friction: default_friction(),
             components: Vec::new(),
+            modifiers: Vec::new(),
+            fov: default_fov(),
         }
     }
 
@@ -279,7 +292,17 @@ impl Object {
 
     /// Mesh in world space. `base` is the unit mesh used while unsculpted.
     pub fn world_mesh(&self, base: &Mesh) -> Mesh {
-        let m = self.sculpted.as_ref().unwrap_or(base);
+        self.world_mesh_with(base, true)
+    }
+
+    /// `modifiers: false` gives the underlying mesh, which is what Edit mode works on.
+    pub fn world_mesh_with(&self, base: &Mesh, modifiers: bool) -> Mesh {
+        let shown;
+        let mut m = self.sculpted.as_ref().unwrap_or(base);
+        if modifiers && self.modifiers.iter().any(|k| k.on) {
+            shown = crate::modifiers::evaluate(m, &self.modifiers);
+            m = &shown;
+        }
         let r = self.rotation();
         Mesh {
             verts: m
@@ -293,11 +316,11 @@ impl Object {
 }
 
 /// Unit meshes, built once.
-pub struct Library([Mesh; 4]);
+pub struct Library([Mesh; 6]);
 
 impl Library {
     pub fn new() -> Self {
-        Library(Shape::ALL.map(Shape::mesh))
+        Library(Shape::EVERY.map(Shape::mesh))
     }
     pub fn get(&self, s: Shape) -> &Mesh {
         &self.0[s as usize]
@@ -360,9 +383,26 @@ impl Project {
             .unwrap()
     }
 
+    /// Adds a mesh primitive (Plane, Cube, Torus ...) as an editable object.
+    pub fn add_primitive(&mut self, p: Primitive) {
+        let name = self.unique_name(p.name());
+        let mut o = Object::new(Shape::Mesh, name);
+        o.size = v3(3.0, 3.0, 3.0);
+        o.sculpted = Some(p.mesh());
+        o.rot = V3::default();
+        while self.objects.iter().any(|other| (other.pos - o.pos).len() < 1.0) {
+            o.pos.x += 5.0;
+        }
+        self.objects.push(o);
+    }
+
     pub fn add(&mut self, shape: Shape) {
         let name = self.unique_name(shape.name());
         let mut o = Object::new(shape, name);
+        if shape == Shape::Camera {
+            o.size = v3(1.5, 1.5, 1.5);
+            o.color = [60, 60, 66];
+        }
         // Step sideways until the new shape isn't hidden inside another.
         while self.objects.iter().any(|other| (other.pos - o.pos).len() < 1.0) {
             o.pos.x += 5.0;

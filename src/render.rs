@@ -84,13 +84,14 @@ pub struct Hit {
     pub object: usize,
     pub point: V3,
     pub normal: V3,
+    pub tri: usize,
 }
 
 /// Nearest triangle under the ray.
 pub fn pick(meshes: &[Mesh], origin: V3, dir: V3) -> Option<Hit> {
     let mut best: Option<(f32, Hit)> = None;
     for (object, m) in meshes.iter().enumerate() {
-        for t in &m.tris {
+        for (ti, t) in m.tris.iter().enumerate() {
             let [a, b, c] = t.map(|i| m.verts[i as usize]);
             let (e1, e2) = (b - a, c - a);
             let p = dir.cross(e2);
@@ -111,7 +112,7 @@ pub fn pick(meshes: &[Mesh], origin: V3, dir: V3) -> Option<Hit> {
                 if normal.dot(dir) > 0.0 {
                     normal = -normal;
                 }
-                best = Some((dist, Hit { object, point: origin + dir * dist, normal }));
+                best = Some((dist, Hit { object, point: origin + dir * dist, normal, tri: ti }));
             }
         }
     }

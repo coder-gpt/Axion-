@@ -7,7 +7,9 @@ use crate::export::{export, Format};
 use crate::icons::{icon_button, Icon};
 use crate::keyboard::name_field;
 use crate::math::{v3, V3};
-use crate::mesh::{Mesh, Shape};
+use crate::mesh::{Mesh, Primitive, Shape};
+use crate::meshedit::{self, Op, SelMode, Selection};
+use crate::modifiers::{Axis3, Kind, Modifier};
 use crate::platform;
 use crate::render::{pick, Camera, Canvas, Hit, View};
 use crate::scene::{Component, Effect, Library, Material, Object, Project, Template};
@@ -34,6 +36,8 @@ pub enum Tool {
     Rotate,
     Resize,
     Sculpt,
+    /// Vertex, edge and face editing; the move/rotate/resize choice lives in `EditState`.
+    Edit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,12 +66,22 @@ enum Drag {
     Transform { start: Object, total: Vec2 },
     Stroke { last: Pos2 },
     Grab { start: Mesh, center: V3, total: Vec2 },
+    /// Moving the selected vertices of the object being edited.
+    EditXform { start: Mesh, total: Vec2 },
+}
+
+/// Edit mode state: what a tap selects, what a drag does, and what is selected.
+pub struct EditState {
+    select: SelMode,
+    op: Op,
+    sel: Selection,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Object,
     Sculpt,
+    Edit,
     Animate,
 }
 
@@ -92,6 +106,7 @@ pub struct Editor {
     clock: Clock,
     /// Running physics preview. Objects change while it runs; Reset puts them back.
     sim: Option<Sim>,
+    edit: EditState,
 }
 
 impl Editor {
@@ -115,6 +130,7 @@ impl Editor {
             animate: false,
             clock: Clock::default(),
             sim: None,
+            edit: EditState { select: SelMode::Vertex, op: Op::Move, sel: Selection::new() },
         }
     }
 
@@ -150,7 +166,8 @@ impl Editor {
         self.clock.playing = false;
         match mode {
             Mode::Sculpt => self.tool = Tool::Sculpt,
-            _ if self.tool == Tool::Sculpt => self.tool = Tool::Move,
+            Mode::Edit => self.tool = Tool::Edit,
+            _ if matches!(self.tool, Tool::Sculpt | Tool::Edit) => self.tool = Tool::Move,
             _ => {}
         }
     }
@@ -159,6 +176,7 @@ impl Editor {
         match (self.animate, self.tool) {
             (true, _) => Mode::Animate,
             (false, Tool::Sculpt) => Mode::Sculpt,
+            (false, Tool::Edit) => Mode::Edit,
             _ => Mode::Object,
         }
     }
@@ -173,6 +191,7 @@ impl Editor {
             to.push(std::mem::replace(&mut p.objects, objects));
             self.selected = self.selected.filter(|&i| i < p.objects.len());
             self.drag = None;
+            self.edit.sel.clear();
         }
     }
 }
@@ -319,7 +338,7 @@ impl App {
             ui.horizontal(|ui| {
                 leave = ui.add(egui::Button::image(logo)).on_hover_text("Start screen").clicked();
                 let mut mode = ed.mode();
-                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Animate, "Animate")] {
+                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Edit, "Edit"), (Mode::Animate, "Animate")] {
                     ui.selectable_value(&mut mode, m, name);
                 }
                 if mode != ed.mode() {
@@ -349,6 +368,22 @@ impl App {
                             ed.selected = Some(project.objects.len() - 1);
                             ui.close();
                         }
+                    }
+                    ui.menu_button("Mesh", |ui| {
+                        for p in Primitive::ALL {
+                            if ui.button(p.name()).clicked() {
+                                ed.checkpoint(project);
+                                project.add_primitive(p);
+                                ed.selected = Some(project.objects.len() - 1);
+                                ui.close();
+                            }
+                        }
+                    });
+                    if ui.button("Camera").clicked() {
+                        ed.checkpoint(project);
+                        project.add(Shape::Camera);
+                        ed.selected = Some(project.objects.len() - 1);
+                        ui.close();
                     }
                 });
                 ui.menu_button("Object", |ui| object_menu(ui, ed, project));
@@ -408,6 +443,7 @@ impl App {
                 Tool::Select => {
                     ui.weak("Tap an object to select it. Drag to orbit, pinch to zoom.");
                 }
+                Tool::Edit => edit_bar(ui, ed, project, library),
             }
             if !message.is_empty() {
                 ui.horizontal(|ui| {
@@ -670,8 +706,25 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             ui.label("Color");
             track(ui.color_edit_button_srgb(&mut o.color));
         });
-        physics_section(ui, o, &mut track);
-        let structural = components_section(ui, o, &mut track);
+        let mut look = false;
+        if o.shape == Shape::Camera {
+            ui.separator();
+            ui.strong("Camera");
+            track(ui.add(egui::Slider::new(&mut o.fov, 15.0..=120.0).text("Field of view")));
+            look = ui.button("Look through camera").clicked();
+        }
+        let modified = modifiers_section(ui, o, &mut track);
+        if o.shape != Shape::Camera {
+            physics_section(ui, o, &mut track);
+        }
+        let structural = components_section(ui, o, &mut track) | modified;
+        if look {
+            let o = &project.objects[i];
+            let forward = o.rotation().apply(v3(0.0, 0.0, -1.0));
+            ed.camera.yaw = forward.x.atan2(forward.z) + std::f32::consts::PI;
+            ed.camera.pitch = (-forward.y).asin().clamp(-1.5, 1.5);
+            ed.camera.target = o.pos + forward * ed.camera.distance;
+        }
         if structural {
             edited = true;
             began = true;
@@ -786,8 +839,9 @@ fn components_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(e
     structural
 }
 
-fn world_meshes(project: &Project, library: &Library) -> Vec<Mesh> {
-    project.objects.iter().map(|o| o.world_mesh(library.get(o.shape))).collect()
+/// `raw` names an object to show without its modifiers (the one being edited).
+fn world_meshes(project: &Project, library: &Library, raw: Option<usize>) -> Vec<Mesh> {
+    project.objects.iter().enumerate().map(|(i, o)| o.world_mesh_with(library.get(o.shape), raw != Some(i))).collect()
 }
 
 fn viewport(
@@ -804,7 +858,7 @@ fn viewport(
 
     // Draw after input so this frame shows the newest state.
     let view = ed.camera.view(rect);
-    let meshes = world_meshes(project, library);
+    let meshes = world_meshes(project, library, editing(ed));
     let mut canvas = Canvas::new(rect, ui.ctx().pixels_per_point().min(1.25));
     for i in -16..=16 {
         let s = i as f32 * 2.0;
@@ -842,6 +896,7 @@ fn hud(painter: &egui::Painter, ed: &Editor, project: &Project, rect: Rect) {
         Tool::Rotate => "Rotate".to_string(),
         Tool::Resize => "Resize".to_string(),
         Tool::Sculpt => format!("{:?} brush", ed.brush),
+        Tool::Edit => format!("Edit {} | {} selected", ["Vertex", "Edge", "Face"][ed.edit.select as usize], ed.edit.sel.len()),
     };
     let tool = if ed.animate { format!("Animate {:.2}s | {tool}", ed.clock.time) } else { tool };
     for (line, text) in ["User Perspective".to_string(), format!("{} | {selected}", project.name), tool]
@@ -867,6 +922,12 @@ fn toolbar(ui: &mut egui::Ui, ed: &mut Editor, rect: Rect) {
         for (brush, icon) in Brush::ALL.into_iter().zip([Icon::Draw, Icon::Carve, Icon::Inflate, Icon::Smooth, Icon::Grab]) {
             if icon_button(&mut child, icon, ed.brush == brush).on_hover_text(format!("{brush:?}")).clicked() {
                 ed.brush = brush;
+            }
+        }
+    } else if ed.tool == Tool::Edit {
+        for (op, icon, name) in [(Op::Move, Icon::Move, "Move"), (Op::Rotate, Icon::Rotate, "Rotate"), (Op::Resize, Icon::Scale, "Resize")] {
+            if icon_button(&mut child, icon, ed.edit.op == op).on_hover_text(name).clicked() {
+                ed.edit.op = op;
             }
         }
     } else {
@@ -949,9 +1010,14 @@ fn interact(
     if ui.input(|i| i.multi_touch().is_some()) {
         return;
     }
+    let raw = editing(ed);
     let hit_at = |project: &Project, at: Pos2| -> Option<Hit> {
-        pick(&world_meshes(project, library), view.eye, view.ray(at))
+        pick(&world_meshes(project, library, raw), view.eye, view.ray(at))
     };
+    if ed.tool == Tool::Edit {
+        edit_interact(ed, project, library, response, view);
+        return;
+    }
 
     if response.clicked() {
         if let Some(at) = response.interact_pointer_pos() {
@@ -1037,7 +1103,7 @@ fn interact(
                     }
                 }
             }
-            None => {}
+            Some(Drag::EditXform { .. }) | None => {}
         }
         ed.drag = drag;
     }
@@ -1054,6 +1120,274 @@ fn interact(
         }
         ed.drag = None;
     }
+}
+
+/// The object shown without modifiers because its mesh is being edited.
+fn editing(ed: &Editor) -> Option<usize> {
+    if ed.tool == Tool::Edit { ed.selected } else { None }
+}
+
+/// Taps pick vertices, edges or faces; dragging near the selection moves it, elsewhere orbits.
+fn edit_interact(ed: &mut Editor, project: &mut Project, library: &Library, response: &egui::Response, view: &View) {
+    // Make the selected object editable the first time it is edited.
+    if let Some(o) = ed.selected.and_then(|i| project.objects.get_mut(i)) {
+        if o.shape != Shape::Camera {
+            sculpt::begin(o, library.get(o.shape));
+        }
+    }
+    let count = ed.selected.and_then(|i| project.objects.get(i)).and_then(|o| o.sculpted.as_ref()).map_or(0, |m| m.verts.len());
+    ed.edit.sel.retain(|&v| (v as usize) < count);
+
+    if response.clicked() {
+        if let Some(at) = response.interact_pointer_pos() {
+            let element = ed
+                .selected
+                .and_then(|i| project.objects.get(i))
+                .and_then(|o| meshedit::pick_element(o, view, at, ed.edit.select));
+            if let Some(e) = element {
+                meshedit::toggle(&mut ed.edit.sel, &e);
+            } else {
+                ed.edit.sel.clear();
+                let hit = pick(&world_meshes(project, library, editing(ed)), view.eye, view.ray(at));
+                if let Some(h) = hit.filter(|h| project.objects[h.object].shape != Shape::Camera) {
+                    ed.selected = Some(h.object);
+                }
+            }
+        }
+    }
+
+    if response.drag_started() {
+        let origin = ui_origin(response);
+        let near_selection = || {
+            let o = ed.selected.and_then(|i| project.objects.get(i))?;
+            let c = meshedit::centroid(o, &ed.edit.sel)?;
+            let at = view.project(c)?;
+            Some(at.distance(origin?) < 80.0)
+        };
+        ed.drag = Some(if response.dragged_by(egui::PointerButton::Middle) {
+            Drag::Pan
+        } else if response.dragged_by(egui::PointerButton::Secondary) || near_selection() != Some(true) {
+            Drag::Orbit
+        } else {
+            let start = ed.selected.and_then(|i| project.objects.get(i)).and_then(|o| o.sculpted.clone());
+            match start {
+                Some(start) => {
+                    ed.checkpoint(project);
+                    Drag::EditXform { start, total: Vec2::ZERO }
+                }
+                None => Drag::Orbit,
+            }
+        });
+    }
+
+    if response.dragged() {
+        let delta = response.drag_delta();
+        let mut drag = ed.drag.take();
+        match &mut drag {
+            Some(Drag::Orbit) => {
+                ed.camera.yaw -= delta.x * 0.008;
+                ed.camera.pitch = (ed.camera.pitch + delta.y * 0.008).clamp(-1.5, 1.5);
+            }
+            Some(Drag::Pan) => pan(&mut ed.camera, view, delta),
+            Some(Drag::EditXform { start, total }) => {
+                *total += delta;
+                let axis = (ed.axis != Axis::Free).then(|| ed.axis.dir());
+                if let Some(o) = ed.selected.and_then(|i| project.objects.get_mut(i)) {
+                    meshedit::transform_selection(o, start, &ed.edit.sel, *total, ed.edit.op, axis, view);
+                }
+            }
+            _ => {}
+        }
+        ed.drag = drag;
+    }
+    if response.drag_stopped() {
+        ed.drag = None;
+    }
+}
+
+fn ui_origin(response: &egui::Response) -> Option<Pos2> {
+    response.ctx.input(|i| i.pointer.press_origin())
+}
+
+/// Vertices, edges and the selection drawn over the object being edited.
+fn edit_overlay(painter: &egui::Painter, ed: &Editor, project: &Project, view: &View) {
+    let Some(o) = ed.selected.and_then(|i| project.objects.get(i)) else { return };
+    let Some(m) = o.sculpted.as_ref() else { return };
+    let world = meshedit::world_verts(o);
+    let screen: Vec<Option<Pos2>> = world.iter().map(|&p| view.project(p)).collect();
+    let sel = &ed.edit.sel;
+    let light = m.tris.len() <= 6000;
+    let closed = m.is_closed();
+    let normal = sculpt::normals(&world, &m.tris);
+    let facing = |i: usize| !closed || normal[i].dot(view.eye - world[i]) > 0.0;
+    let hot = Color32::from_rgb(255, 160, 40);
+    for &f in &meshedit::selected_faces(m, sel) {
+        let pts: Option<Vec<Pos2>> = m.tris[f].iter().map(|&v| screen[v as usize]).collect();
+        if let Some(pts) = pts {
+            painter.add(egui::Shape::convex_polygon(pts, hot.gamma_multiply(0.35), Stroke::NONE));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for t in &m.tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if !seen.insert((a.min(b), a.max(b))) {
+                continue;
+            }
+            let both = sel.contains(&a) && sel.contains(&b);
+            if !light && !both {
+                continue;
+            }
+            if !both && !(facing(a as usize) && facing(b as usize)) {
+                continue;
+            }
+            if let (Some(p), Some(q)) = (screen[a as usize], screen[b as usize]) {
+                let stroke = if both { Stroke::new(2.5_f32, hot) } else { Stroke::new(1.0_f32, Color32::from_black_alpha(90)) };
+                painter.line_segment([p, q], stroke);
+            }
+        }
+    }
+    for (i, p) in screen.iter().enumerate() {
+        let Some(p) = *p else { continue };
+        if sel.contains(&(i as u32)) {
+            painter.circle_filled(p, 5.0, hot);
+        } else if light && facing(i) {
+            painter.circle_filled(p, 2.0, Color32::from_gray(225));
+        }
+    }
+    if let Some(at) = meshedit::centroid(o, sel).and_then(|c| view.project(c)) {
+        painter.circle_stroke(at, 16.0, Stroke::new(2.0_f32, hot));
+        painter.circle_filled(at, 3.0, hot);
+    }
+}
+
+/// Bottom bar of Edit mode.
+fn edit_bar(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project, library: &Library) {
+    let target = ed.selected.filter(|&i| i < project.objects.len() && project.objects[i].shape != Shape::Camera);
+    ui.horizontal_wrapped(|ui| {
+        for (m, name) in [(SelMode::Vertex, "Vertex"), (SelMode::Edge, "Edge"), (SelMode::Face, "Face")] {
+            ui.selectable_value(&mut ed.edit.select, m, name);
+        }
+        ui.separator();
+        for (axis, name) in [(Axis::Free, "Free"), (Axis::X, "X"), (Axis::Y, "Y"), (Axis::Z, "Z")] {
+            ui.selectable_value(&mut ed.axis, axis, name);
+        }
+    });
+    let Some(i) = target else {
+        ui.weak("Tap an object, then edit its vertices, edges and faces.");
+        return;
+    };
+    let mut note = "";
+    ui.horizontal_wrapped(|ui| {
+        let sel = ed.edit.sel.clone();
+        if ui.button("Extrude").clicked() {
+            ed.checkpoint(project);
+            let o = &mut project.objects[i];
+            let mesh = sculpt::begin(o, library.get(o.shape));
+            if meshedit::selected_faces(mesh, &sel).is_empty() {
+                note = "Select a face to extrude, or the corners of one.";
+                ed.undo.pop();
+            } else {
+                ed.edit.sel = meshedit::extrude(mesh, &sel);
+                ed.edit.op = Op::Move;
+                note = "Drag the new faces out.";
+            }
+        }
+        if ui.button("Subdivide").clicked() {
+            ed.checkpoint(project);
+            let o = &mut project.objects[i];
+            let mesh = sculpt::begin(o, library.get(o.shape));
+            if mesh.tris.len() < 60_000 {
+                ed.edit.sel = meshedit::subdivide(mesh, &sel);
+            } else {
+                note = "That mesh is already very dense.";
+            }
+        }
+        if ui.button("Delete").clicked() {
+            ed.checkpoint(project);
+            let o = &mut project.objects[i];
+            let mesh = sculpt::begin(o, library.get(o.shape));
+            meshedit::delete_faces(mesh, &sel);
+            ed.edit.sel.clear();
+        }
+        if ui.button("All").clicked() {
+            let n = project.objects[i].sculpted.as_ref().map_or(0, |m| m.verts.len());
+            ed.edit.sel = (0..n as u32).collect();
+        }
+        if ui.button("None").clicked() {
+            ed.edit.sel.clear();
+        }
+    });
+    if note.is_empty() {
+        ui.weak("Tap to select. Drag the orange ring to move, turn or scale the selection.");
+    } else {
+        ui.weak(note);
+    }
+}
+
+fn modifiers_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(egui::Response)) -> bool {
+    let mut structural = false;
+    ui.separator();
+    ui.strong("Modifiers");
+    let mut remove = None;
+    for (n, m) in o.modifiers.iter_mut().enumerate() {
+        let label = m.label();
+        ui.horizontal(|ui| {
+            track(ui.checkbox(&mut m.on, egui::RichText::new(label).color(theme::RUST).strong()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(n);
+                }
+            });
+        });
+        match &mut m.kind {
+            Kind::Subdivision { levels } => track(ui.add(egui::Slider::new(levels, 1..=3).text("Levels"))),
+            Kind::Mirror { axis } => {
+                ui.horizontal(|ui| {
+                    for a in Axis3::ALL {
+                        track(ui.selectable_value(axis, a, format!("{a:?}")));
+                    }
+                });
+            }
+            Kind::Array { count, offset } => {
+                track(ui.add(egui::Slider::new(count, 1..=20).text("Count")));
+                ui.horizontal(|ui| {
+                    ui.label("Offset");
+                    for v in [&mut offset.x, &mut offset.y, &mut offset.z] {
+                        track(ui.add(egui::DragValue::new(v).speed(0.02).range(-5.0..=5.0)));
+                    }
+                });
+            }
+            Kind::Solidify { thickness } => track(ui.add(egui::Slider::new(thickness, 0.0..=0.5).text("Thickness"))),
+            Kind::Smooth { factor, passes } => {
+                track(ui.add(egui::Slider::new(factor, 0.0..=1.0).text("Factor")));
+                track(ui.add(egui::Slider::new(passes, 1..=10).text("Passes")));
+            }
+            Kind::Twist { axis, angle } => {
+                ui.horizontal(|ui| {
+                    for a in Axis3::ALL {
+                        track(ui.selectable_value(axis, a, format!("{a:?}")));
+                    }
+                });
+                track(ui.add(egui::Slider::new(angle, -360.0..=360.0).text("Angle")));
+            }
+        }
+        ui.add_space(4.0);
+    }
+    if let Some(n) = remove {
+        o.modifiers.remove(n);
+        structural = true;
+    }
+    ui.menu_button("+ Add modifier", |ui| {
+        for preset in Modifier::presets() {
+            if ui.button(preset.label()).clicked() {
+                o.modifiers.push(preset);
+                structural = true;
+                ui.close();
+            }
+        }
+    });
+    structural
 }
 
 /// Colour as drawn: see-through objects fade towards the background, neon ones glow.
@@ -1150,7 +1484,7 @@ fn transform(o: &mut Object, start: &Object, total: Vec2, tool: Tool, axis: Axis
                 }
             }
         }
-        Tool::Select | Tool::Sculpt => {}
+        Tool::Select | Tool::Sculpt | Tool::Edit => {}
     }
 }
 
@@ -1163,6 +1497,10 @@ fn overlay(
     view: &View,
     pointer: Option<Pos2>,
 ) {
+    if ed.tool == Tool::Edit {
+        edit_overlay(painter, ed, project, view);
+        return;
+    }
     if ed.tool == Tool::Sculpt {
         if let Some(at) = pointer {
             if let Some(h) = pick(meshes, view.eye, view.ray(at)) {
