@@ -164,6 +164,13 @@ fn apply(project: &mut Project, scene: &Value, ed: &mut Editor) -> bool {
 }
 
 impl Live {
+    /// Use the account name in rooms, unless the player picked their own.
+    pub fn use_name(&mut self, name: &str) {
+        if self.name.starts_with("Player-") {
+            self.name = name.chars().take(24).collect();
+        }
+    }
+
     pub fn new() -> Self {
         let tag: String = new_code().chars().take(3).collect();
         Live { name: format!("Player-{tag}"), ..Default::default() }

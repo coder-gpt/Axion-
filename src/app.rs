@@ -28,6 +28,10 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 const STORAGE_KEY: &str = "projects";
 const LAST_KEY: &str = "last_project";
 const AI_KEY: &str = "ai_key";
+const LANG_KEY: &str = "language";
+const GUEST_KEY: &str = "guest";
+const TOKEN_KEY: &str = "session_token";
+const USER_KEY: &str = "session_user";
 pub const ORANGE: Color32 = Color32::from_rgb(255, 160, 40);
 const AXIS_COLORS: [(Axis, &str, Color32); 3] = [
     (Axis::X, "X", Color32::from_rgb(230, 76, 92)),
@@ -293,6 +297,8 @@ pub struct App {
     pub skipped: Option<String>,
     ai: Ai,
     live: Live,
+    pub lang: crate::i18n::Lang,
+    pub auth: crate::account::Auth,
 }
 
 impl App {
@@ -317,12 +323,20 @@ impl App {
         let logo = cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR);
         let update = update::Shared::default();
         update::check(update.clone(), cc.egui_ctx.clone());
+        let saved = |key: &str| cc.storage.and_then(|s| s.get_string(key)).unwrap_or_default();
+        // The browser preview has no server to sign in to, so it starts as a guest.
+        let guest = cfg!(target_arch = "wasm32") || saved(GUEST_KEY) == "1";
+        let mut auth = crate::account::Auth::new(saved(TOKEN_KEY), saved(USER_KEY), guest);
+        auth.verify(&cc.egui_ctx);
+        let first_page = if auth.account.is_none() && !auth.guest { Page::Login } else { Page::Splash };
         App {
             projects,
             library: Library::new(),
             editor: None,
             last,
-            page: Page::Splash,
+            page: first_page,
+            lang: crate::i18n::Lang::from_code(&saved(LANG_KEY)),
+            auth,
             confirm_delete: None,
             message,
             texture: None,
@@ -2094,6 +2108,21 @@ fn overlay(
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        match self.auth.tick(ui.ctx()) {
+            Some(crate::account::Event::SignedIn) => {
+                self.page = Page::Splash;
+                self.message.clear();
+                // Live rooms show the account name instead of a made-up one.
+                if let Some(a) = &self.auth.account {
+                    self.live.use_name(&a.name);
+                }
+            }
+            Some(crate::account::Event::Expired) => {
+                self.page = Page::Login;
+                self.auth.error = "Your session ended. Sign in again.".into();
+            }
+            None => {}
+        }
         if self.editor.is_some() {
             self.editor_screen(ui);
         } else {
@@ -2107,6 +2136,11 @@ impl eframe::App for App {
             storage.set_string(STORAGE_KEY, text);
         }
         storage.set_string(AI_KEY, self.ai.key.clone());
+        storage.set_string(LANG_KEY, self.lang.code().to_string());
+        storage.set_string(GUEST_KEY, if self.auth.guest { "1" } else { "" }.to_string());
+        let (token, user) = self.auth.account.as_ref().map_or((String::new(), String::new()), |a| (a.token.clone(), a.name.clone()));
+        storage.set_string(TOKEN_KEY, token);
+        storage.set_string(USER_KEY, user);
         storage.set_string(LAST_KEY, self.last.map_or_else(String::new, |i| i.to_string()));
     }
 

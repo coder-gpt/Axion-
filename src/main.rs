@@ -1,3 +1,6 @@
+// No console window behind the app on Windows.
+#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

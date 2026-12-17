@@ -362,9 +362,191 @@ async function mcp(env, session, message) {
   }
 }
 
+// ---- accounts ----
+// Passwords are stored as salted PBKDF2 hashes, and sessions as hashes of a random token,
+// so a copy of the database holds nothing that signs anyone in.
+
+const DISCORD_CLIENT_ID = "1582670785263444042";
+const SESSION_DAYS = 90;
+const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const fromHex = (h) => new Uint8Array(h.match(/../g).map((b) => parseInt(b, 16)));
+
+async function hashPassword(password, salt) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 }, key, 256));
+}
+
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// At most `max` tries per key in each window; returns false when the key is used up.
+async function allow(env, key, max, windowMs, count = true) {
+  const now = Date.now();
+  const row = await env.DB.prepare("SELECT n, since FROM auth_tries WHERE key = ?").bind(key).first();
+  if (!row || now - row.since > windowMs) {
+    if (count) await env.DB.prepare("INSERT OR REPLACE INTO auth_tries (key, n, since) VALUES (?, 1, ?)").bind(key, now).run();
+    return true;
+  }
+  if (row.n >= max) return false;
+  if (count) await env.DB.prepare("UPDATE auth_tries SET n = n + 1 WHERE key = ?").bind(key).run();
+  return true;
+}
+
+async function startSession(env, user) {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM auth_sessions WHERE created < ?").bind(now - SESSION_DAYS * 86400000),
+    env.DB.prepare("INSERT INTO auth_sessions (token, user, created) VALUES (?, ?, ?)").bind(await sha256(token), user, now),
+  ]);
+  return token;
+}
+
+async function userOf(env, token) {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return null;
+  return env.DB.prepare(
+    "SELECT users.id AS id, users.display AS name, users.discord_id AS discord FROM auth_sessions JOIN users ON users.id = auth_sessions.user WHERE auth_sessions.token = ? AND auth_sessions.created > ?",
+  ).bind(await sha256(token), Date.now() - SESSION_DAYS * 86400000).first();
+}
+
+const NAME = /^[A-Za-z0-9_]{3,20}$/;
+
+async function account(env, request, action, body) {
+  const ip = request.headers.get("cf-connecting-ip") ?? "local";
+  if (action === "register" || action === "login") {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!NAME.test(name)) return json({ error: "Usernames are 3 to 20 letters, numbers or underscores." }, 400);
+    if (password.length < 8 || password.length > 128) return json({ error: "Passwords are 8 to 128 characters." }, 400);
+    const lower = name.toLowerCase();
+    if (action === "register") {
+      if (!(await allow(env, "reg:" + ip, 10, 3600000))) return json({ error: "Too many new accounts from here. Try again later." }, 429);
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const made = await env.DB.prepare("INSERT OR IGNORE INTO users (name, display, salt, hash, created) VALUES (?, ?, ?, ?, ?)")
+        .bind(lower, name, hex(salt), await hashPassword(password, salt), Date.now()).run();
+      if (!made.meta.changes) return json({ error: "That username is taken." }, 409);
+      const user = await env.DB.prepare("SELECT id FROM users WHERE name = ?").bind(lower).first();
+      return json({ token: await startSession(env, user.id), name });
+    }
+    if (!(await allow(env, "user:" + lower, 8, 600000, false)) || !(await allow(env, "ip:" + ip, 30, 600000, false))) {
+      return json({ error: "Too many wrong tries. Wait ten minutes." }, 429);
+    }
+    const row = await env.DB.prepare("SELECT id, display, salt, hash FROM users WHERE name = ?").bind(lower).first();
+    // Hash even when there is no such user, so the time taken doesn't give the name away.
+    const salt = row?.salt ? fromHex(row.salt) : new Uint8Array(16);
+    const hash = await hashPassword(password, salt);
+    if (!row || !row.hash || !same(hash, row.hash)) {
+      await allow(env, "user:" + lower, 8, 600000);
+      await allow(env, "ip:" + ip, 30, 600000);
+      return json({ error: "Wrong username or password." }, 401);
+    }
+    return json({ token: await startSession(env, row.id), name: row.display });
+  }
+  if (action === "me") {
+    const user = await userOf(env, body.token);
+    return user ? json({ name: user.name, discord: Boolean(user.discord) }) : json({ error: "Signed out." }, 401);
+  }
+  if (action === "logout") {
+    if (typeof body.token === "string" && /^[0-9a-f]{64}$/.test(body.token)) {
+      await env.DB.prepare("DELETE FROM auth_sessions WHERE token = ?").bind(await sha256(body.token)).run();
+    }
+    return json({ ok: true });
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+const page = (message, status = 200) =>
+  new Response(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Axion</title><body style="font:18px system-ui;background:#0a0c12;color:#f3f5fb;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center"><p style="max-width:20em;padding:24px">${message}</p>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8" } },
+  );
+
+// Sign in with Discord. The app opens /auth/discord/start in a browser and polls with the
+// same random `state`; Discord sends the browser back to /auth/discord/callback.
+async function discord(env, request, url, step) {
+  const state = url.searchParams.get("state") ?? "";
+  const valid = /^[a-z0-9]{24,64}$/.test(state);
+  const redirect = `${url.origin}/auth/discord/callback`;
+  if (step === "start") {
+    if (!env.DISCORD_CLIENT_SECRET) return page("Sign in with Discord isn't set up on this server yet.", 503);
+    if (!valid) return page("That sign-in link is not valid.", 400);
+    const go = new URL("https://discord.com/oauth2/authorize");
+    go.search = new URLSearchParams({ client_id: DISCORD_CLIENT_ID, response_type: "code", scope: "identify", redirect_uri: redirect, state, prompt: "none" });
+    return Response.redirect(go.toString(), 302);
+  }
+  if (step === "callback") {
+    const code = url.searchParams.get("code");
+    if (!env.DISCORD_CLIENT_SECRET || !valid || !code) return page("Discord sign-in was cancelled or is not valid. You can close this tab.", 400);
+    const tokens = await fetch("https://discord.com/api/oauth2/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: DISCORD_CLIENT_ID, client_secret: env.DISCORD_CLIENT_SECRET, grant_type: "authorization_code", code, redirect_uri: redirect }),
+    });
+    if (!tokens.ok) return page("Discord did not accept the sign-in. Go back to Axion and try again.", 400);
+    const me = await fetch("https://discord.com/api/users/@me", { headers: { authorization: "Bearer " + (await tokens.json()).access_token } });
+    if (!me.ok) return page("Could not read your Discord name. Try again.", 400);
+    const profile = await me.json();
+    const id = String(profile.id ?? "");
+    if (!/^[0-9]{5,25}$/.test(id)) return page("Discord sent something unexpected.", 400);
+    let user = await env.DB.prepare("SELECT id, display FROM users WHERE discord_id = ?").bind(id).first();
+    if (!user) {
+      // A free Axion username, made from the Discord one.
+      const base = (String(profile.global_name ?? profile.username ?? "player").replace(/[^A-Za-z0-9_]/g, "").slice(0, 14) || "player");
+      for (let n = 0; !user && n < 20; n++) {
+        const name = n ? `${base}${Math.floor(Math.random() * 9000 + 1000)}` : base;
+        const padded = name.length < 3 ? name + "_ax" : name;
+        const made = await env.DB.prepare("INSERT OR IGNORE INTO users (name, display, salt, hash, discord_id, created) VALUES (?, ?, '', '', ?, ?)")
+          .bind(padded.toLowerCase(), padded, id, Date.now()).run();
+        if (made.meta.changes) user = await env.DB.prepare("SELECT id, display FROM users WHERE discord_id = ?").bind(id).first();
+      }
+      if (!user) return page("Could not make an account. Try again.", 500);
+    }
+    const token = await startSession(env, user.id);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM discord_logins WHERE created < ?").bind(Date.now() - 600000),
+      env.DB.prepare("INSERT OR REPLACE INTO discord_logins (state, token, name, created) VALUES (?, ?, ?, ?)").bind(state, token, user.display, Date.now()),
+    ]);
+    return page("Signed in as " + user.display.replace(/[^A-Za-z0-9_]/g, "") + ". You can go back to Axion.");
+  }
+  if (step === "poll") {
+    const body = await readJson(request, 2048).catch(() => ({}));
+    const key = typeof body.state === "string" ? body.state : "";
+    if (!/^[a-z0-9]{24,64}$/.test(key)) return json({ error: "Not found" }, 404);
+    const row = await env.DB.prepare("SELECT token, name FROM discord_logins WHERE state = ? AND created > ?").bind(key, Date.now() - 600000).first();
+    if (!row) return json({ pending: true });
+    await env.DB.prepare("DELETE FROM discord_logins WHERE state = ?").bind(key).run();
+    return json({ token: row.token, name: row.name });
+  }
+  return json({ error: "Not found" }, 404);
+}
+
 export default {
   async fetch(request, env) {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const sign = path.match(/^\/auth\/(register|login|me|logout)$/);
+    if (sign) {
+      if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+      let body;
+      try {
+        body = (await readJson(request, 4096)) ?? {};
+      } catch {
+        return json({ error: "Could not read the request." }, 400);
+      }
+      const answer = await account(env, request, sign[1], body);
+      // "soft" asks for 200 even on a refusal, because some phones hide the reason otherwise.
+      return body.soft === true && !answer.ok ? new Response(answer.body, { status: 200, headers: answer.headers }) : answer;
+    }
+    const dis = path.match(/^\/auth\/discord\/(start|callback|poll)$/);
+    if (dis) {
+      const wants = dis[1] === "poll" ? "POST" : "GET";
+      if (request.method !== wants) return new Response(null, { status: 405, headers: { allow: wants } });
+      return discord(env, request, url, dis[1]);
+    }
     const room = path.match(/^\/live\/([a-z0-9]{12,40})\/sync$/);
     if (room) {
       if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });

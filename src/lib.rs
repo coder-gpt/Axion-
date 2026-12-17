@@ -1,6 +1,8 @@
 //! Shared by the desktop/web binary and the Android library.
 
+mod account;
 mod ai;
+mod i18n;
 mod animate;
 mod app;
 mod export;

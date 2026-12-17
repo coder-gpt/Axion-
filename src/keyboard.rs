@@ -8,6 +8,12 @@ pub fn name_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Res
     ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY))
 }
 
+/// Like a name field, but the text is hidden.
+#[cfg(not(target_os = "android"))]
+pub fn password_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
+    ui.add(egui::TextEdit::singleline(text).password(true).hint_text(hint).desired_width(f32::INFINITY))
+}
+
 /// A big box for code. Elsewhere it is an ordinary multi-line text edit.
 #[cfg(not(target_os = "android"))]
 pub fn text_area(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
@@ -22,16 +28,21 @@ pub fn text_area(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Resp
 
 #[cfg(target_os = "android")]
 pub fn name_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
-    dialog_field(ui, text, hint, false)
+    dialog_field(ui, text, hint, false, false)
+}
+
+#[cfg(target_os = "android")]
+pub fn password_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
+    dialog_field(ui, text, hint, false, true)
 }
 
 #[cfg(target_os = "android")]
 pub fn text_area(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
-    dialog_field(ui, text, hint, true)
+    dialog_field(ui, text, hint, true, false)
 }
 
 #[cfg(target_os = "android")]
-fn dialog_field(ui: &mut egui::Ui, text: &mut String, hint: &str, multi: bool) -> egui::Response {
+fn dialog_field(ui: &mut egui::Ui, text: &mut String, hint: &str, multi: bool, mask: bool) -> egui::Response {
     use crate::platform;
 
     // Remembers which field the open dialog belongs to.
@@ -40,6 +51,8 @@ fn dialog_field(ui: &mut egui::Ui, text: &mut String, hint: &str, multi: bool) -
     let first_line = text.lines().next().unwrap_or("");
     let shown = if text.is_empty() {
         hint.to_string()
+    } else if mask {
+        "\u{2022}".repeat(text.chars().count().min(24))
     } else if multi {
         format!("{first_line}  ...  ({} lines)", text.lines().count())
     } else {
@@ -58,6 +71,8 @@ fn dialog_field(ui: &mut egui::Ui, text: &mut String, hint: &str, multi: bool) -
                 if let Ok(Some(Some(typed))) = reply {
                     let typed: String = if multi {
                         typed.chars().take(20_000).collect()
+                    } else if mask {
+                        typed.chars().take(128).collect()
                     } else {
                         typed.trim().chars().take(40).collect()
                     };

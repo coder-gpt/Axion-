@@ -59,4 +59,33 @@ assert.equal(JSON.parse(stale.scene).objects.length, 2, "and receives the newest
 assert.equal((await sync({ rev: 2, name: "Ann", since: 99 })).body.scene, undefined, "nothing new, nothing sent");
 assert.equal((await fetch(`${base}/live/short/sync`, { method: "POST", body: "{}" })).status, 404);
 assert.equal((await post(`/live/${room}/sync`, { rev: 2, name: "Ann", scene: "not json" })).body.accepted, false);
+
+// Accounts.
+const who = "tester" + Math.floor(Math.random() * 1e6);
+assert.equal((await post("/auth/register", { name: "x", password: "longenough" })).status, 400, "short names are refused");
+assert.equal((await post("/auth/register", { name: who, password: "short" })).status, 400, "short passwords are refused");
+const made = await post("/auth/register", { name: who, password: "correct horse" });
+assert.equal(made.status, 200);
+assert.match(made.body.token, /^[0-9a-f]{64}$/);
+assert.equal((await post("/auth/register", { name: who.toUpperCase(), password: "another one 1" })).status, 409, "names are unique, ignoring case");
+const again = await post("/auth/login", { name: who.toLowerCase(), password: "correct horse" });
+assert.equal(again.status, 200);
+assert.equal(again.body.name, who, "the name keeps its capitals");
+assert.equal((await post("/auth/login", { name: who, password: "wrong password" })).status, 401);
+assert.equal((await post("/auth/login", { name: "nobodyhere", password: "wrong password" })).status, 401);
+assert.equal((await post("/auth/me", { token: again.body.token })).body.name, who);
+assert.equal((await post("/auth/me", { token: "0".repeat(64) })).status, 401);
+assert.equal((await post("/auth/login", { name: who, password: "wrong password", soft: true })).status, 200, "soft errors answer 200");
+assert.equal((await post("/auth/login", { name: who, password: "wrong password", soft: true })).body.error, "Wrong username or password.");
+await post("/auth/logout", { token: again.body.token });
+assert.equal((await post("/auth/me", { token: again.body.token })).status, 401, "logging out ends the session");
+assert.equal((await post("/auth/me", { token: made.body.token })).status, 200, "other sessions stay");
+for (let i = 0; i < 9; i++) await post("/auth/login", { name: who, password: "bad guess " + i });
+assert.equal((await post("/auth/login", { name: who, password: "correct horse" })).status, 429, "too many wrong tries are locked out");
+const state = "a1b2c3d4".repeat(4);
+assert.deepEqual((await post("/auth/discord/poll", { state })).body, { pending: true });
+const start = await fetch(`${base}/auth/discord/start?state=${state}`, { redirect: "manual" });
+assert.ok([302, 503].includes(start.status), "Discord start redirects, or says it isn't set up");
+if (start.status === 302) assert.match(start.headers.get("location"), /discord\.com\/oauth2\/authorize\?client_id=1582670785263444042/);
+assert.equal((await fetch(`${base}/auth/discord/callback?state=${state}`)).status, 400);
 console.log("all checks passed");

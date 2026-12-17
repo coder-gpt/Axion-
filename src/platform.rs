@@ -403,3 +403,13 @@ pub fn copy_text(ctx: &eframe::egui::Context, text: &str) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     ctx.copy_text(text.to_owned());
 }
+
+/// Opens a web page in the phone's or computer's browser.
+pub fn open_link(ctx: &eframe::egui::Context, url: &str) {
+    #[cfg(target_os = "android")]
+    if open_url(url).is_err() {
+        ctx.copy_text(url.to_owned());
+    }
+    #[cfg(not(target_os = "android"))]
+    ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
+}

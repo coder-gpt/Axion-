@@ -105,7 +105,7 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -
             continue;
         }
         if o.components.iter().any(|c| matches!(c, Component::Water { .. })) {
-            notes.push(format!("{}: Roblox can't import the water. Use Terrain water in Studio.", o.name));
+            notes.push(format!("{}: the water becomes Terrain water when the game runs (a Script does it). Its tank rotation is ignored.", o.name));
         }
         let mut rot = o.rotation();
         let mut size = o.size;
@@ -236,8 +236,15 @@ fn write_components(out: &mut String, o: &Object, i: usize) {
                 };
                 let _ = write!(out, "<Item class=\"{class}\" referent=\"{referent}\"><Properties>{props}</Properties></Item>\n");
             }
-            // Roblox cannot import a particle fluid; its own Terrain water does that job.
-            Component::Water { .. } => {}
+            // Roblox cannot import a particle fluid, so a Script fills Terrain water instead.
+            // Terrain water floats and slows parts by itself, as the Sim preview does.
+            Component::Water { fill, .. } => {
+                let _ = write!(
+                    out,
+                    "<Item class=\"Script\" referent=\"{referent}\"><Properties><string name=\"Name\">Water</string><ProtectedString name=\"Source\">{}</ProtectedString></Properties></Item>\n",
+                    cdata(&water_script(*fill))
+                );
+            }
             Component::Script { name, source } => {
                 let _ = write!(
                     out,
@@ -248,6 +255,14 @@ fn write_components(out: &mut String, o: &Object, i: usize) {
             }
         }
     }
+}
+
+/// Lua that fills the part's lower part with Terrain water when the game starts.
+pub fn water_script(fill: f32) -> String {
+    format!(
+        "-- Made by Axion: fills the bottom of this part with Terrain water.\nlocal part = script.Parent\nlocal fill = {:.3}\nlocal height = part.Size.Y * fill\nlocal size = Vector3.new(part.Size.X, height, part.Size.Z)\nlocal center = part.Position - Vector3.new(0, (part.Size.Y - height) / 2, 0)\nworkspace.Terrain:FillBlock(CFrame.new(center), size, Enum.Material.Water)\n",
+        fill.clamp(0.05, 0.95)
+    )
 }
 
 /// Size as Roblox sees it: its cylinders run along X and are round.

@@ -629,3 +629,39 @@ fn water_speed() {
         println!("{:?}: {:?} per frame, n={} spacing={}", q, t.elapsed() / 60, f.pos.len(), f.spacing);
     }
 }
+
+#[test]
+fn objects_float_or_sink_in_water() {
+    use crate::math::v3;
+    use crate::physics::Sim;
+    use crate::scene::{Component, Material};
+    let mut p = Project::new("pool".into(), Template::Baseplate);
+    p.add(Shape::Block);
+    let tank = p.objects.len() - 1;
+    p.objects[tank].pos = v3(0.0, 6.0, 0.0);
+    p.objects[tank].size = v3(12.0, 12.0, 12.0);
+    p.objects[tank].components.push(Component::water());
+    for (x, m) in [(-3.0, Material::Wood), (3.0, Material::Metal)] {
+        p.add(Shape::Block);
+        let o = p.objects.last_mut().unwrap();
+        o.pos = v3(x, 16.0, 0.0);
+        o.size = v3(2.0, 2.0, 2.0);
+        o.anchored = false;
+        o.material = m;
+    }
+    let (wood, metal) = (tank + 1, tank + 2);
+    let mut sim = Sim::start(&p.objects);
+    for _ in 0..600 {
+        sim.step(&mut p.objects, 1.0 / 60.0);
+    }
+    // The tank is half full, so the water surface is at height 6. Wood bobs at the surface
+    // (about a third of it under), metal rests on the tank floor at height 0.
+    let (w, m) = (p.objects[wood].pos.y, p.objects[metal].pos.y);
+    assert!(w > 5.0 && w < 8.0, "wood at {w}");
+    assert!(m < 2.5, "metal at {m}");
+    // The Roblox export fills Terrain water.
+    let mut notes = Vec::new();
+    let xml = crate::export::rbxmx(&p, &mut notes, None);
+    assert!(xml.contains("FillBlock") && xml.contains("Enum.Material.Water"));
+    assert!(notes.iter().any(|n| n.contains("Terrain water")));
+}

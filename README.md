@@ -38,6 +38,8 @@ Browser: `./build-web.sh --serve`, then open port 8080. This works in a GitHub C
    Installed apps check `api/version` on start and offer to install a newer build.
 3. Once, after the first run: **Settings > Pages > Deploy from a branch**, then `gh-pages` / `(root)`.
 
+**Windows release** (`windows.yml`) builds `axion.exe` on a Windows runner and publishes it with `api/windows-version`; it needs no secrets.
+
 **iOS release** publishes an unsigned `blend-rust.ipa` and `api/ios-version`; it needs no secrets.
 
 Each release is one patch above the published version. With *publish* unticked (or, on Android,

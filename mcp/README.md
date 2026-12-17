@@ -26,3 +26,17 @@ The same Worker also serves `POST /live/<room code>/sync`. To turn it on:
 2. Paste the new `worker.js` into the Worker ("Edit code") and deploy.
 
 The room code is the only secret. Rooms unused for a week are deleted, a scene may be up to 900 KB, and presence is written at most every 5 seconds per person to stay inside the free plan. `node test.mjs <url>` covers rooms too.
+
+## Accounts and Discord sign-in
+
+The Worker also serves `POST /auth/register`, `/auth/login`, `/auth/me` and `/auth/logout`
+(JSON in, JSON out), and the Discord flow `GET /auth/discord/start`, `GET /auth/discord/callback`
+and `POST /auth/discord/poll`. Passwords are PBKDF2-SHA256 hashes with a salt; sessions are stored
+as SHA-256 hashes of a random token. Wrong guesses are limited per name and per address.
+
+To turn it on, run the new tables in `schema.sql` (safe to run again), deploy the new `worker.js`, then for Discord:
+
+1. In the Discord developer portal, open the application (client id `1582670785263444042`), OAuth2, and add this redirect: `https://<your worker>/auth/discord/callback`.
+2. Give the Worker the application's **client secret** as a secret named `DISCORD_CLIENT_SECRET` (Cloudflare dashboard, Worker, Settings, Variables and Secrets, Add, type Secret). Never put it in the code or in chat.
+
+Without the secret, username and password still work and the Discord button says it isn't set up.

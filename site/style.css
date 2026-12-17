@@ -122,10 +122,12 @@ li::marker { color: var(--rust); }
 .card:hover { transform: translateY(-3px); }
 .card-android { border-top: 3px solid var(--mint); }
 .card-ios { border-top: 3px solid var(--cyan); }
+.card-win { border-top: 3px solid var(--purple); }
 .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .card-header h3 { margin: 0; font-size: 1.2rem; }
 .platform-tag { font: 600 0.75rem 'JetBrains Mono', monospace; padding: 2px 8px; border-radius: 6px; }
 .platform-tag.android { background: rgba(47, 215, 160, 0.15); color: #55e5b8; }
+.platform-tag.win { background: rgba(166, 107, 255, 0.16); color: #c9a0ff; }
 .platform-tag.ios { background: rgba(37, 208, 255, 0.15); color: #5ddcff; }
 .version-pill { font: 0.85em 'JetBrains Mono', monospace; }
 .version-pill.is-live { background: rgba(255, 90, 31, 0.18); color: #ffa27a; padding: 2px 7px; border-radius: 6px; font-weight: 600; }

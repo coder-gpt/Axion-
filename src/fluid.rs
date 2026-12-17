@@ -102,6 +102,36 @@ impl Fluid {
     }
 
     /// Speed of particle `i`, for colouring.
+    /// Pushes water out of a solid box that sits in the tank, and drags it along with the box.
+    pub fn push_out(&mut self, tank: Tank, lo: V3, hi: V3, speed: V3) {
+        let r = self.spacing * 0.5;
+        let (lo, hi) = (lo - v3(r, r, r), hi + v3(r, r, r));
+        for i in 0..self.pos.len() {
+            let p = self.pos[i];
+            if p.x <= lo.x || p.x >= hi.x || p.y <= lo.y || p.y >= hi.y || p.z <= lo.z || p.z >= hi.z {
+                continue;
+            }
+            // Leave by the nearest face.
+            let gaps = [p.x - lo.x, hi.x - p.x, p.y - lo.y, hi.y - p.y, p.z - lo.z, hi.z - p.z];
+            let face = (0..6).min_by(|&a, &b| gaps[a].total_cmp(&gaps[b])).unwrap_or(3);
+            let mut q = p;
+            match face {
+                0 => q.x = lo.x,
+                1 => q.x = hi.x,
+                2 => q.y = lo.y,
+                3 => q.y = hi.y,
+                4 => q.z = lo.z,
+                _ => q.z = hi.z,
+            }
+            self.pos[i] = v3(
+                q.x.clamp(tank.lo.x + r, (tank.hi.x - r).max(tank.lo.x + r)),
+                q.y.clamp(tank.lo.y + r, (tank.hi.y - r).max(tank.lo.y + r)),
+                q.z.clamp(tank.lo.z + r, (tank.hi.z - r).max(tank.lo.z + r)),
+            );
+            self.vel[i] = self.vel[i] + speed * 0.7;
+        }
+    }
+
     pub fn speed(&self, i: usize) -> f32 {
         self.vel[i].len()
     }

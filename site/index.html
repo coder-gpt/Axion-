@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Axion: 3D modeling on your phone</title>
-  <meta name="description" content="Axion is a 3D modeling, sculpting and animation app for Android and iOS, written in Rust.">
+  <meta name="description" content="Axion is a 3D modeling, sculpting and animation app for Android, iOS and Windows, written in Rust.">
   <meta name="theme-color" content="#0a0c12">
   <link rel="icon" href="icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -32,6 +32,7 @@
         <a href="#water">Water</a>
         <a href="#textures">Textures</a>
         <a href="#live">Live</a>
+        <a href="#account">Account</a>
         <a href="#roblox">Roblox</a>
         <a href="#animate">Animation</a>
         <a href="#physics">Physics</a>
@@ -47,7 +48,7 @@
     <div class="hero-text">
       <span class="badge-rust">🦀 Written in Rust</span>
       <h1>Model, sculpt and animate <em>in your pocket.</em></h1>
-      <p class="lead">Axion is a 3D app for Android and iOS. Build with shapes, sculpt with brushes, edit meshes, add physics, light and water, then export to Roblox.</p>
+      <p class="lead">Axion is a 3D app for Android, iOS and Windows. Build with shapes, sculpt with brushes, edit meshes, add physics, light and water, then export to Roblox.</p>
       <div class="hero-actions">
         <a class="button" href="#download">Download Axion</a>
         <a class="button ghost" href="#start">Getting started</a>
@@ -84,6 +85,16 @@
           <p class="dim">iOS 15 or newer. <span class="version-pill" data-version="api/ios-version">Not released yet.</span></p>
           <p><a class="button" data-check="api/ios-version" href="blend-rust.ipa">Download IPA</a></p>
           <small>The IPA is unsigned. Install it with a sideloading tool such as AltStore or Sideloadly. There are no in-app updates on iOS.</small>
+        </div>
+
+        <div class="card card-win">
+          <div class="card-header">
+            <h3>Windows</h3>
+            <span class="platform-tag win">EXE</span>
+          </div>
+          <p class="dim">Windows 10 or newer, 64-bit. <span class="version-pill" data-version="api/windows-version">Not released yet.</span></p>
+          <p><a class="button" data-check="api/windows-version" href="axion.exe">Download EXE</a></p>
+          <small>Just run it, there is nothing to install. The file isn't code-signed, so Windows may show a blue "protected your PC" box: choose <b>More info</b>, then <b>Run anyway</b>. There are no in-app updates yet.</small>
         </div>
       </div>
     </section>
@@ -194,7 +205,21 @@
       <h2>Water simulation <span class="badge-new">NEW</span></h2>
       <p>Add a <b>Water</b> component to a block. The block becomes the tank and the water fills part of it (set the <b>Water level</b>). Pick <b>Low</b>, <b>Medium</b> or <b>High</b> quality, then press <b>Sim</b> and the water sloshes around.</p>
       <figure class="shot wide"><img src="img/water.jpg" alt="Water splashing inside a see-through block" loading="lazy"><figcaption>Water in a see-through tank while Sim runs.</figcaption></figure>
-      <div class="callout"><p>Low uses about 500 water drops, Medium about 1,500 and High about 3,500. Higher looks smoother but needs a faster phone, so start with Low or Medium. The tank is the object's box (its rotation is ignored), and the water does not touch other objects. It shows in the viewport only: it is not in rendered images, and Roblox can't import it (use Terrain water in Studio). Keep result does not keep the water.</p></div>
+      <p>Objects that fall in behave like they would in water. Press <b>Sim</b> and a <b>Wood</b>, <b>Plastic</b>, <b>Grass</b> or <b>Ice</b> block floats, while <b>Metal</b>, <b>Concrete</b>, <b>Brick</b> or <b>Glass</b> sinks to the bottom of the tank. Things slow down in the water, and they push it aside and splash it.</p>
+      <div class="callout"><p>Low uses about 500 water drops, Medium about 1,500 and High about 3,500. Higher looks smoother but needs a faster phone, so start with Low or Medium. The tank is the object's box (its rotation is ignored) and has no solid walls for objects, only a floor. The water shows in the viewport only, not in rendered images. Keep result does not keep the water.</p>
+      <p><b>In Roblox:</b> the export adds a small Script to the tank. When the game runs it fills the lower part of the tank with <b>Terrain water</b>, and Roblox then floats and slows parts by itself, based on their material. Roblox can't import the Axion water drops themselves.</p></div>
+    </section>
+
+    <section id="account">
+      <h2>Accounts and languages <span class="badge-new">NEW</span></h2>
+      <p>The start screen has a <b>Language</b> menu: English, Filipino, Español, Português, Français, Deutsch and Bahasa Indonesia. It translates the start screen and the sign-in screen. The editor itself is still in English for now.</p>
+      <p>The first time you open Axion you can <b>create an account</b> with a username and password, <b>sign in with Discord</b>, or <b>continue as guest</b>. Accounts are optional: guests can use everything.</p>
+      <ul>
+        <li>Your username is used as your name in Live rooms.</li>
+        <li>Passwords are stored as salted hashes on the server, never as the password itself. Too many wrong tries locks sign-in for ten minutes.</li>
+        <li>Sign in with Discord opens your browser, then you come back to the app. Axion only asks Discord for your public name.</li>
+        <li>Your projects stay on your device. An account doesn't back them up yet.</li>
+      </ul>
     </section>
 
     <section id="textures">
@@ -296,6 +321,9 @@
       <h2>Release notes</h2>
       <h3>Latest</h3>
       <ul class="styled-list">
+        <li>Water now floats or sinks objects, splashes, and becomes Terrain water in the Roblox export.</li>
+        <li>Windows EXE download.</li>
+        <li>Accounts: username and password or Discord, and a language menu on the start screen.</li>
         <li>New mesh shapes (Plane, Cube, Circle, UV and Ico Sphere, Cylinder, Cone, Torus, Grid, Capsule) and a Camera object.</li>
         <li>Edit mode: vertex, edge and face selection, extrude, subdivide, delete and transform.</li>
         <li>Modifiers: Subdivision Surface, Mirror, Array, Solidify, Smooth and Twist.</li>

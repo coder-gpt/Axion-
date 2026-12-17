@@ -1,0 +1,67 @@
+name: Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Put the EXE on the site
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Set version
+        run: |
+          version=$(tools/next-version.sh api/windows-version 0.1.0)
+          sed -i "0,/^version = .*/s//version = \"$version\"/" Cargo.toml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: cargo test
+
+      - name: Build
+        run: cargo build --release --bin blend-rust
+
+      # Not code-signed, so Windows SmartScreen asks once before it runs.
+      - name: Package
+        run: |
+          mkdir -p site-out/api
+          cp target/release/blend-rust.exe site-out/axion.exe
+          printf '{"version":"%s","exe":"axion.exe"}\n' "$VERSION" > site-out/api/windows-version
+          cp -r site/. site-out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-site
+          path: site-out
+          include-hidden-files: true
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-site
+          path: ${{ runner.temp }}/site
+      - name: Push the site to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/publish.sh "$RUNNER_TEMP/site"
