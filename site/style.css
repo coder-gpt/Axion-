@@ -201,3 +201,7 @@ footer { padding-top: 24px; padding-bottom: 40px; }
   .topbar { gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+
+.card-ended { opacity: 0.8; border-top-color: #4a4f63; }
+.card-ended:hover { transform: none; }
+.platform-tag.ios { background: rgba(255, 255, 255, 0.08); color: var(--dim); }

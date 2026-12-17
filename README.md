@@ -1,6 +1,6 @@
 # Axion™
 
-A 3D modeling, sculpting and animation app written in Rust. It runs on Android and iOS, and on desktop for development.
+A 3D modeling, sculpting and animation app written in Rust. It runs on Android and Windows. iOS is no longer supported.
 
 - **Projects** on the start screen: create, open, duplicate, delete. They save automatically.
 - **Shapes:** Block, Ball, Cylinder, Wedge.
