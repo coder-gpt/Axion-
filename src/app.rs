@@ -1250,6 +1250,15 @@ fn components_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(e
                     }
                 });
             }
+            Component::Water { quality, fill } => {
+                ui.horizontal(|ui| {
+                    for q in crate::fluid::Quality::ALL {
+                        track(ui.selectable_value(quality, q, q.name()));
+                    }
+                });
+                track(ui.add(egui::Slider::new(fill, 0.05..=0.95).text("Water level")));
+                ui.weak("The object is the tank. Make it see-through, then press Sim.");
+            }
             Component::Script { name, source } => {
                 track(name_field(ui, name, "Script name"));
                 track(crate::keyboard::text_area(ui, source, "Script source"));
@@ -1274,10 +1283,15 @@ fn components_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(e
             ("Magic", Component::Effect(Effect::Magic)),
             ("Rain", Component::Effect(Effect::Rain)),
             ("Snow", Component::Effect(Effect::Snow)),
+            ("Water", Component::water()),
             ("Script", Component::script()),
         ];
         for (label, component) in choices {
             if ui.button(label).clicked() {
+                if matches!(component, Component::Water { .. }) {
+                    // Water is drawn inside the object, so the tank must be see-through.
+                    o.transparency = o.transparency.max(0.85);
+                }
                 o.components.push(component);
                 structural = true;
                 ui.close();
@@ -1982,10 +1996,36 @@ fn transform(o: &mut Object, start: &Object, total: Vec2, tool: Tool, axis: Axis
 }
 
 /// Plays every Effect component as glowing sprites over the viewport.
-fn draw_effects(painter: &egui::Painter, project: &Project, view: &View) {
+fn draw_effects(painter: &egui::Painter, project: &Project, view: &View, sim: Option<&Sim>) {
     let time = painter.ctx().input(|i| i.time) as f32;
     let mut any = false;
-    for o in &project.objects {
+    for (idx, o) in project.objects.iter().enumerate() {
+        for c in &o.components {
+            let Component::Water { quality, fill } = c else { continue };
+            any = true;
+            // While Sim runs the live water is drawn; otherwise the water at rest.
+            let live = sim.and_then(|s| s.water().iter().find(|(i, _)| *i == idx)).map(|(_, f)| f);
+            let rest;
+            let (points, spacing): (&[V3], f32) = match live {
+                Some(f) => (&f.pos, f.spacing),
+                None => {
+                    rest = crate::fluid::initial(crate::fluid::Tank::of(o.pos, o.size), *fill, *quality);
+                    (&rest.0, rest.1)
+                }
+            };
+            let mut order: Vec<(f32, usize)> = points.iter().enumerate().map(|(k, p)| ((*p - view.eye).len(), k)).collect();
+            order.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, k) in order {
+                let p = points[k];
+                let Some(at) = view.project(p) else { continue };
+                let px = (spacing * 0.8 / view.units_per_point(p)).clamp(1.0, 40.0);
+                // Fast water turns white, like foam; calm water stays deep blue.
+                let foam = live.map_or(0.0, |f| (f.speed(k) / 60.0).clamp(0.0, 1.0));
+                let (r, g, b) = (40.0 + 200.0 * foam, 130.0 + 100.0 * foam, 235.0 + 20.0 * foam);
+                painter.circle_filled(at, px * 1.4, Color32::from_rgba_unmultiplied(r as u8, g as u8, b as u8, 38));
+                painter.circle_filled(at, px, Color32::from_rgba_unmultiplied(r as u8, g as u8, b as u8, 170));
+            }
+        }
         for c in &o.components {
             let Component::Effect(e) = c else { continue };
             any = true;
@@ -2025,7 +2065,7 @@ fn overlay(
     view: &View,
     pointer: Option<Pos2>,
 ) {
-    draw_effects(painter, project, view);
+    draw_effects(painter, project, view, ed.sim.as_ref());
     if ed.tool == Tool::Edit {
         edit_overlay(painter, ed, project, view);
         return;

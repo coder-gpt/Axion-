@@ -595,3 +595,37 @@ fn showcase_modifiers() {
     let px = job.result.lock().unwrap().take().unwrap();
     std::fs::write(format!("{dir}/modifiers.png"), png(&px, w, h)).unwrap();
 }
+
+#[test]
+fn water_levels_hold_together() {
+    use crate::fluid::{Fluid, Quality, Tank};
+    use crate::math::v3;
+    let tank = Tank::of(v3(0.0, 2.0, 0.0), v3(4.0, 4.0, 4.0));
+    for (q, want) in [(Quality::Low, 500usize), (Quality::Medium, 1500), (Quality::High, 3500)] {
+        let mut f = Fluid::new(tank, 0.5, q);
+        let n = f.pos.len();
+        assert!(n > want * 6 / 10 && n < want * 14 / 10, "{:?} has {n}", q);
+        f.kick(v3(12.0, 0.0, 0.0));
+        for _ in 0..120 { f.step(tank, 1.0 / 60.0); }
+        for p in &f.pos {
+            assert!(p.x >= tank.lo.x - 0.01 && p.x <= tank.hi.x + 0.01);
+            assert!(p.y >= tank.lo.y - 0.01 && p.y <= tank.hi.y + 0.01);
+            assert!(p.z >= tank.lo.z - 0.01 && p.z <= tank.hi.z + 0.01);
+            assert!(p.x.is_finite() && p.y.is_finite());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn water_speed() {
+    use crate::fluid::{Fluid, Quality, Tank};
+    use crate::math::v3;
+    let tank = Tank::of(v3(0.0, 2.0, 0.0), v3(4.0, 4.0, 4.0));
+    for q in [Quality::Low, Quality::Medium, Quality::High] {
+        let mut f = Fluid::new(tank, 0.5, q);
+        let t = std::time::Instant::now();
+        for _ in 0..60 { f.step(tank, 1.0 / 60.0); }
+        println!("{:?}: {:?} per frame, n={} spacing={}", q, t.elapsed() / 60, f.pos.len(), f.spacing);
+    }
+}

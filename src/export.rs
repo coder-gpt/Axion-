@@ -104,6 +104,9 @@ pub fn rbxmx(project: &Project, notes: &mut Vec<String>, script: Option<&str>) -
             ));
             continue;
         }
+        if o.components.iter().any(|c| matches!(c, Component::Water { .. })) {
+            notes.push(format!("{}: Roblox can't import the water. Use Terrain water in Studio.", o.name));
+        }
         let mut rot = o.rotation();
         let mut size = o.size;
         let mut sphere_mesh = false;
@@ -233,6 +236,8 @@ fn write_components(out: &mut String, o: &Object, i: usize) {
                 };
                 let _ = write!(out, "<Item class=\"{class}\" referent=\"{referent}\"><Properties>{props}</Properties></Item>\n");
             }
+            // Roblox cannot import a particle fluid; its own Terrain water does that job.
+            Component::Water { .. } => {}
             Component::Script { name, source } => {
                 let _ = write!(
                     out,

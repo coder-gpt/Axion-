@@ -35,6 +35,7 @@
       <a href="#meshedit">Mesh editing</a>
       <a href="#render">Renders</a>
       <a href="#effects">Particles</a>
+      <a href="#water">Water</a>
       <a href="#textures">Textures</a>
       <a href="#live">Live</a>
       <a href="#roblox">Roblox export</a>
@@ -174,6 +175,13 @@
       <div class="callout"><p>The viewport preview is drawn by the app's own renderer, not on the graphics chip, and the sprites are drawn over the scene (they are not hidden behind objects). In the Roblox export, Magic, Rain, Snow and Particles become a <code>ParticleEmitter</code> with matching settings; Fire, Smoke and Sparkles use Roblox's own effects. Rain and Snow fall downwards from the object, so put a flat part high up.</p></div>
     </section>
 
+    <section id="water">
+      <h2>Water simulation <span class="badge-new">NEW</span></h2>
+      <p>Add a <b>Water</b> component to a block. The block becomes the tank and the water fills part of it (set the <b>Water level</b>). Pick <b>Low</b>, <b>Medium</b> or <b>High</b> quality, then press <b>Sim</b> and the water sloshes around.</p>
+      <figure class="shot wide"><img src="img/water.jpg" alt="Water splashing inside a see-through block" loading="lazy"><figcaption>Water in a see-through tank while Sim runs.</figcaption></figure>
+      <div class="callout"><p>Low uses about 500 water drops, Medium about 1,500 and High about 3,500. Higher looks smoother but needs a faster phone, so start with Low or Medium. The tank is the object's box (its rotation is ignored), and the water does not touch other objects. It shows in the viewport only: it is not in rendered images, and Roblox can't import it (use Terrain water in Studio). Keep result does not keep the water.</p></div>
+    </section>
+
     <section id="textures">
       <h2>Texture editor <span class="badge-new">NEW</span></h2>
       <p>Tap <b>View, Texture editor</b> (or <b>Texture editor</b> in an object's Scene panel).</p>
@@ -248,6 +256,7 @@
         <li><b>Lights</b>: point or spot, with colour, brightness and range.</li>
         <li><b>Sounds</b>: paste a Roblox sound ID, set volume and loop.</li>
         <li><b>Effects</b>: fire, smoke, sparkles, particles, magic, rain and snow (see Glowing particles above).</li>
+        <li><b>Water</b>: a tank of simulated water with Low, Medium and High quality (see Water simulation above).</li>
         <li><b>Scripts</b>: type Lua that runs on that part. It opens a big text box with your keyboard.</li>
       </ul>
       <p>They all become children of the part in the exported <code>.rbxmx</code>.</p>

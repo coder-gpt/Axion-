@@ -162,12 +162,18 @@ pub enum Component {
     Light { spot: bool, color: [u8; 3], brightness: f32, range: f32 },
     Sound { id: String, volume: f32, looped: bool },
     Effect(Effect),
+    /// Particle water sloshing inside this object's box.
+    Water { quality: crate::fluid::Quality, fill: f32 },
     Script { name: String, source: String },
 }
 
 impl Component {
     pub fn light() -> Self {
         Component::Light { spot: false, color: [255, 220, 150], brightness: 2.0, range: 16.0 }
+    }
+
+    pub fn water() -> Self {
+        Component::Water { quality: crate::fluid::Quality::Medium, fill: 0.5 }
     }
 
     pub fn sound() -> Self {
@@ -184,6 +190,7 @@ impl Component {
             Component::Light { .. } => "Spot light",
             Component::Sound { .. } => "Sound",
             Component::Effect(e) => e.name(),
+            Component::Water { .. } => "Water",
             Component::Script { .. } => "Script",
         }
     }

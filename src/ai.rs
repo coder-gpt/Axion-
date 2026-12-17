@@ -208,6 +208,7 @@ fn component_json(c: &Component) -> Value {
         }
         Component::Sound { id, volume, looped } => json!({"type": "Sound", "sound_id": id, "volume": volume, "loop": looped}),
         Component::Effect(e) => json!({"type": e.name()}),
+        Component::Water { quality, fill } => json!({"type": "Water", "quality": quality.name(), "fill": fill}),
         Component::Script { name, source } => json!({"type": "Script", "name": name, "source": source}),
     }
 }
@@ -254,6 +255,14 @@ fn parse_component(item: &Value) -> Result<Component, String> {
         "Magic" => Component::Effect(Effect::Magic),
         "Rain" => Component::Effect(Effect::Rain),
         "Snow" => Component::Effect(Effect::Snow),
+        "Water" => {
+            let quality = match item["quality"].as_str() {
+                Some("Low") => crate::fluid::Quality::Low,
+                Some("High") => crate::fluid::Quality::High,
+                _ => crate::fluid::Quality::Medium,
+            };
+            Component::Water { quality, fill: number(item, "fill", 0.05, 0.95)?.unwrap_or(0.5) }
+        }
         "Script" => Component::Script {
             name: item["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or("Script").chars().take(40).collect(),
             source: item["source"].as_str().unwrap_or("").chars().take(20_000).collect(),

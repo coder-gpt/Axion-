@@ -3,7 +3,8 @@
 //! for dropping things onto a baseplate and seeing how they stack and bounce.
 
 use crate::math::{v3, V3};
-use crate::scene::Object;
+use crate::fluid::{Fluid, Tank};
+use crate::scene::{Component, Object};
 
 /// Roblox gravity in studs per second squared.
 const GRAVITY: f32 = 196.2;
@@ -12,6 +13,8 @@ const SUBSTEPS: usize = 4;
 pub struct Sim {
     saved: Vec<Object>,
     vel: Vec<V3>,
+    /// Water in each tank object: (object index, fluid).
+    water: Vec<(usize, Fluid)>,
 }
 
 fn half_extents(o: &Object) -> V3 {
@@ -23,7 +26,15 @@ fn half_extents(o: &Object) -> V3 {
 
 impl Sim {
     pub fn start(objects: &[Object]) -> Sim {
-        Sim { saved: objects.to_vec(), vel: vec![V3::default(); objects.len()] }
+        let mut water = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            if let Some(Component::Water { quality, fill }) = o.components.iter().find(|c| matches!(c, Component::Water { .. })) {
+                let mut fluid = Fluid::new(Tank::of(o.pos, o.size), *fill, *quality);
+                fluid.kick(v3(12.0, 0.0, 0.0));
+                water.push((i, fluid));
+            }
+        }
+        Sim { saved: objects.to_vec(), vel: vec![V3::default(); objects.len()], water }
     }
 
     /// The objects as they were when the simulation began.
@@ -31,7 +42,20 @@ impl Sim {
         &self.saved
     }
 
+    pub fn water(&self) -> &[(usize, Fluid)] {
+        &self.water
+    }
+
     pub fn step(&mut self, objects: &mut [Object], dt: f32) {
+        self.step_objects(objects, dt);
+        for (i, fluid) in &mut self.water {
+            if let Some(o) = objects.get(*i) {
+                fluid.step(Tank::of(o.pos, o.size), dt);
+            }
+        }
+    }
+
+    fn step_objects(&mut self, objects: &mut [Object], dt: f32) {
         self.vel.resize(objects.len(), V3::default());
         let h = dt.min(0.05) / SUBSTEPS as f32;
         for _ in 0..SUBSTEPS {

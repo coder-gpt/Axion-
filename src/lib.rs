@@ -8,6 +8,7 @@ mod icons;
 mod keyboard;
 mod math;
 mod mesh;
+mod fluid;
 mod live;
 mod meshedit;
 mod modifiers;
