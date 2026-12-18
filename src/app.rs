@@ -1317,7 +1317,7 @@ fn components_section(ui: &mut egui::Ui, o: &mut Object, track: &mut dyn FnMut(e
 
 /// `raw` names an object to show without its modifiers (the one being edited).
 fn world_meshes(project: &Project, library: &Library, raw: Option<usize>) -> Vec<Mesh> {
-    project.objects.iter().enumerate().map(|(i, o)| o.world_mesh_with(library.get(o.shape), raw != Some(i))).collect()
+    project.objects.iter().enumerate().map(|(i, o)| o.world_mesh_with(library.shown(o), raw != Some(i))).collect()
 }
 
 fn viewport(

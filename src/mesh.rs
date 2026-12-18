@@ -40,6 +40,21 @@ impl Shape {
         }
     }
 
+    /// The same shape with few triangles, for drawing in the viewport. The full mesh is
+    /// made for sculpting and is far too heavy to draw hundreds of times per frame on a phone.
+    pub fn light_mesh(self) -> Mesh {
+        let mut b = Builder::default();
+        match self {
+            Shape::Block => cube(&mut b, 1, |p| p),
+            Shape::Ball => cube(&mut b, 8, |p| p.norm() * 0.5),
+            Shape::Cylinder => cylinder(&mut b, 32, 1, 1),
+            Shape::Wedge => wedge(&mut b, 1),
+            Shape::Mesh => {}
+            Shape::Camera => camera(&mut b),
+        }
+        b.mesh
+    }
+
     pub fn mesh(self) -> Mesh {
         let mut b = Builder::default();
         match self {

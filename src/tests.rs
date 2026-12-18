@@ -665,3 +665,28 @@ fn objects_float_or_sink_in_water() {
     assert!(xml.contains("FillBlock") && xml.contains("Enum.Material.Water"));
     assert!(notes.iter().any(|n| n.contains("Terrain water")));
 }
+
+#[test]
+#[ignore]
+fn shape_costs() {
+    for s in crate::mesh::Shape::EVERY {
+        println!("{:?}: {} triangles", s, s.mesh().tris.len());
+    }
+}
+
+#[test]
+fn big_scenes_stay_light() {
+    let lib = Library::new();
+    let mut p = Project::new("big".into(), Template::Empty);
+    for _ in 0..300 {
+        p.add(Shape::Block);
+        p.add(Shape::Ball);
+    }
+    let heavy: usize = p.objects.iter().map(|o| lib.get(o.shape).tris.len()).sum();
+    let light: usize = p.objects.iter().map(|o| lib.shown(o).tris.len()).sum();
+    assert!(light < 300_000 && light * 5 < heavy, "{light} drawn instead of {heavy}");
+    // Light meshes are still closed solids.
+    for s in [Shape::Block, Shape::Ball, Shape::Cylinder, Shape::Wedge] {
+        assert!(s.light_mesh().is_closed(), "{s:?} is closed");
+    }
+}

@@ -342,14 +342,24 @@ impl Object {
 }
 
 /// Unit meshes, built once.
-pub struct Library([Mesh; 6]);
+pub struct Library([Mesh; 6], [Mesh; 6]);
 
 impl Library {
     pub fn new() -> Self {
-        Library(Shape::EVERY.map(Shape::mesh))
+        Library(Shape::EVERY.map(Shape::mesh), Shape::EVERY.map(Shape::light_mesh))
     }
     pub fn get(&self, s: Shape) -> &Mesh {
         &self.0[s as usize]
+    }
+
+    /// What to draw for an object that hasn't been sculpted: the full mesh only when a
+    /// modifier needs the extra triangles.
+    pub fn shown(&self, o: &Object) -> &Mesh {
+        if o.modifiers.iter().any(|k| k.on) {
+            &self.0[o.shape as usize]
+        } else {
+            &self.1[o.shape as usize]
+        }
     }
 }
 
