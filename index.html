@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Axion: 3D modeling on your phone</title>
+  <meta name="description" content="Axion is a 3D modeling, sculpting and animation app for Android and Windows, written in Rust.">
+  <meta name="theme-color" content="#0a0c12">
+  <link rel="icon" href="icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="Axion, back to top">
+      <img src="icon.png" alt="">
+      <span class="brand-name">Axion<sup class="tm">™</sup></span>
+    </a>
+    <nav aria-label="Sections">
+      <div class="nav-scroll">
+        <a href="#download">Download</a>
+        <a href="#start">Start</a>
+        <a href="#tools">Tools</a>
+        <a href="#shapes">Shapes</a>
+        <a href="#meshedit">Mesh editing</a>
+        <a href="#render">Renders</a>
+        <a href="#effects">Particles</a>
+        <a href="#water">Water</a>
+        <a href="#shaders">Shaders</a>
+        <a href="#textures">Textures</a>
+        <a href="#live">Live</a>
+        <a href="#account">Account</a>
+        <a href="#roblox">Roblox</a>
+        <a href="#animate">Animation</a>
+        <a href="#physics">Physics</a>
+        <a href="#ai">AI</a>
+        <a href="#notes">Notes</a>
+        <a href="#contact">Contact</a>
+      </div>
+    </nav>
+    <a class="button small" href="#download">Download</a>
+  </header>
+
+  <section class="hero">
+    <div class="hero-text">
+      <span class="badge-rust">🦀 Written in Rust</span>
+      <h1>Model, sculpt and animate <em>in your pocket.</em></h1>
+      <p class="lead">Axion is a 3D app for Android and Windows. Build with shapes, sculpt with brushes, edit meshes, add physics, light and water, then export to Roblox.</p>
+      <div class="hero-actions">
+        <a class="button" href="#download">Download Axion</a>
+        <a class="button ghost" href="#start">Getting started</a>
+      </div>
+      <ul class="stats">
+        <li><b>10</b> mesh shapes</li>
+        <li><b>6</b> modifiers</li>
+        <li><b>7</b> particle effects</li>
+        <li><b>3</b> water levels</li>
+      </ul>
+    </div>
+    <figure class="hero-shot"><img src="img/render.jpg" alt="A render made in Axion: metal, glowing neon, glass and brick" width="1280" height="720"><figcaption>Rendered inside Axion.</figcaption></figure>
+  </section>
+
+  <main>
+    <section id="download">
+      <h2>Download</h2>
+      <div class="cards">
+        <div class="card card-android">
+          <div class="card-header">
+            <h3>Android</h3>
+            <span class="platform-tag android">APK</span>
+          </div>
+          <p class="dim">Android 10 or newer. <span class="version-pill" data-version="api/version">Not released yet.</span></p>
+          <p><a class="button" data-file="blend-rust.apk" data-check="api/version" href="blend-rust.apk">Download APK</a></p>
+          <small>Open the file and allow installing from your browser if asked. The app offers later updates itself.</small>
+        </div>
+
+        <div class="card card-ios card-ended">
+          <div class="card-header">
+            <h3>iOS</h3>
+            <span class="platform-tag ios">Ended</span>
+          </div>
+          <p><b>iOS is no longer supported.</b> There will be no new iOS builds or updates. Use Axion on Android or Windows instead.</p>
+          <small>Older iOS builds won't get fixes or new features.</small>
+        </div>
+
+        <div class="card card-win">
+          <div class="card-header">
+            <h3>Windows</h3>
+            <span class="platform-tag win">EXE</span>
+          </div>
+          <p class="dim">Windows 10 or newer, 64-bit. <span class="version-pill" data-version="api/windows-version">Not released yet.</span></p>
+          <p><a class="button" data-check="api/windows-version" href="axion.exe">Download EXE</a></p>
+          <small>Just run it, there is nothing to install. The file isn't code-signed, so Windows may show a blue "protected your PC" box: choose <b>More info</b>, then <b>Run anyway</b>. There are no in-app updates yet.</small>
+        </div>
+      </div>
+    </section>
+
+    <section id="start">
+      <h2>Getting started</h2>
+      <p>On the start screen pick <b>General</b> (one block), <b>Sculpting</b> (a ball, ready to sculpt), <b>Baseplate</b> or <b>Empty</b>. <b>Open...</b> lists your projects and <b>Recover Last Session</b> reopens the latest one. Projects save by themselves.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>To</th><th>Do this</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Use the selected tool</td><td>Drag on an object</td></tr>
+            <tr><td>Orbit</td><td>Drag empty space</td></tr>
+            <tr><td>Zoom and pan</td><td>Pinch, or drag with two fingers</td></tr>
+            <tr><td>Look from a side</td><td>Tap an end of the axis ball</td></tr>
+            <tr><td>Rename</td><td>Open <b>Scene</b> and tap the name</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tools">
+      <h2>Tools</h2>
+      <p><b>Object Mode</b> has <span class="chip">Select</span> <span class="chip">Move</span> <span class="chip">Rotate</span> and <span class="chip">Resize</span>. Choose an axis at the bottom, or leave it on Free. <b>Snap</b> moves in half studs and turns in 15 degree steps.</p>
+      <p><b>Sculpt Mode</b> has these brushes, with sliders for size and strength, and a Mirror X switch.</p>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr><td><span class="brush-name b-draw">Draw</span></td><td>Raises the surface</td></tr>
+            <tr><td><span class="brush-name b-carve">Carve</span></td><td>Presses it in</td></tr>
+            <tr><td><span class="brush-name b-inflate">Inflate</span></td><td>Swells it outwards</td></tr>
+            <tr><td><span class="brush-name b-smooth">Smooth</span></td><td>Evens out bumps</td></tr>
+            <tr><td><span class="brush-name b-grab">Grab</span></td><td>Pulls an area where you drag</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="shapes">
+      <h2>Shapes and camera <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>Add</b>. Besides the four Roblox parts there is a <b>Mesh</b> menu, and a <b>Camera</b>.</p>
+      <div class="obj-grid">
+        <figure class="obj"><img src="img/icon-plane.png" alt="Plane icon" width="80" height="80" loading="lazy"><figcaption>Plane</figcaption></figure>
+        <figure class="obj"><img src="img/icon-cube.png" alt="Cube icon" width="80" height="80" loading="lazy"><figcaption>Cube</figcaption></figure>
+        <figure class="obj"><img src="img/icon-circle.png" alt="Circle icon" width="80" height="80" loading="lazy"><figcaption>Circle</figcaption></figure>
+        <figure class="obj"><img src="img/icon-uv-sphere.png" alt="UV Sphere icon" width="80" height="80" loading="lazy"><figcaption>UV Sphere</figcaption></figure>
+        <figure class="obj"><img src="img/icon-ico-sphere.png" alt="Ico Sphere icon" width="80" height="80" loading="lazy"><figcaption>Ico Sphere</figcaption></figure>
+        <figure class="obj"><img src="img/icon-cylinder.png" alt="Cylinder icon" width="80" height="80" loading="lazy"><figcaption>Cylinder</figcaption></figure>
+        <figure class="obj"><img src="img/icon-cone.png" alt="Cone icon" width="80" height="80" loading="lazy"><figcaption>Cone</figcaption></figure>
+        <figure class="obj"><img src="img/icon-torus.png" alt="Torus icon" width="80" height="80" loading="lazy"><figcaption>Torus</figcaption></figure>
+        <figure class="obj"><img src="img/icon-grid.png" alt="Grid icon" width="80" height="80" loading="lazy"><figcaption>Grid</figcaption></figure>
+        <figure class="obj"><img src="img/icon-capsule.png" alt="Capsule icon" width="80" height="80" loading="lazy"><figcaption>Capsule</figcaption></figure>
+        <figure class="obj"><img src="img/icon-camera.png" alt="Camera icon" width="80" height="80" loading="lazy"><figcaption>Camera</figcaption></figure>
+      </div>
+      <figure class="shot"><img src="img/add-menu.jpg" alt="The Add menu with the Mesh submenu" loading="lazy"><figcaption>The Add menu, with a picture next to every shape.</figcaption></figure>
+      <ul>
+        <li>Mesh shapes are normal, editable objects: sculpt them, edit their vertices, add modifiers.</li>
+        <li>The <b>Camera</b> object has a field of view and a <b>Look through camera</b> button. <b>View, Render image</b> renders through it.</li>
+        <li>Mesh shapes and cameras are not part of the Roblox model export. A note says so. They do go into OBJ, STL and glTF (cameras excepted).</li>
+      </ul>
+    </section>
+
+    <section id="meshedit">
+      <h2>Mesh editing and modifiers <span class="badge-new">NEW</span></h2>
+      <h3>Edit mode</h3>
+      <p>Pick the <b>Edit</b> chip, tap an object, then choose <b>Vertex</b>, <b>Edge</b> or <b>Face</b> and tap to select (tap again to deselect). Drag the orange ring to move the selection; pick Rotate or Resize on the left to turn or scale it, and X, Y or Z to lock an axis.</p>
+      <figure class="shot"><img src="img/edit-extrude.jpg" alt="A cube face extruded upwards in Edit mode" loading="lazy"><figcaption>Select a face, tap <b>Extrude</b>, drag it out.</figcaption></figure>
+      <ul>
+        <li><b>Extrude</b> pushes the selected faces out, with walls joining them to the rest.</li>
+        <li><b>Subdivide</b> splits the selected faces (everything if nothing is selected) without leaving gaps.</li>
+        <li><b>Delete</b> removes the selected faces. <b>All</b> and <b>None</b> do what they say. Undo covers every step.</li>
+        <li>Faces are triangles, so a square face is two. Vertex dots are shown for meshes up to about 1500 triangles.</li>
+      </ul>
+      <h3>Modifiers</h3>
+      <p>Select an object, tap <b>Scene</b> and find <b>Modifiers</b>. They change what you see and export, not the mesh underneath, so you can switch them off or remove them any time.</p>
+      <figure class="shot"><img src="img/modifiers.jpg" alt="A cube, a subdivided cube, a twisted cube, a smoothed torus and arrayed cones" loading="lazy"><figcaption>Left to right: plain cube, Subdivision Surface, Twist, Smooth, Array.</figcaption></figure>
+      <ul>
+        <li><b>Subdivision Surface</b>: rounds the shape off, 1 to 3 levels.</li>
+        <li><b>Mirror</b>: adds the reflection across X, Y or Z, joined at the middle.</li>
+        <li><b>Array</b>: repeats the object, spaced by a multiple of its own size.</li>
+        <li><b>Solidify</b>: gives flat surfaces a thickness.</li>
+        <li><b>Smooth</b>: relaxes bumps. <b>Twist</b>: turns the shape along an axis.</li>
+        <li>Results stop growing at about 120,000 triangles to keep the phone responsive.</li>
+      </ul>
+    </section>
+
+    <section id="render">
+      <h2>Realistic renders <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>View, Render image</b>. Axion draws a still picture with real light: a sun with soft shadows, your point lights, reflections on <b>Metal</b>, <b>Glass</b> and <b>Ice</b>, and <b>Neon</b> that glows and lights what is near it. Pick Draft, Good or Best, then <b>Save PNG</b>.</p>
+      <figure class="shot wide"><img src="img/render.jpg" alt="A render with a metal ball, glowing neon torus, glass cube and brick block" loading="lazy"><figcaption>Rendered in Axion: metal, glowing neon, glass, a brick texture and soft shadows.</figcaption></figure>
+      <div class="callout"><p>It renders through your <b>Camera</b> object (or the current view if there is none). It runs on the phone's processor, so Best takes a while; Cancel stops it. It is a ray tracer for stills, not the live viewport. Particle effects are not drawn in renders, and the web preview can't render.</p></div>
+    </section>
+
+    <section id="effects">
+      <h2>Glowing particles <span class="badge-new">NEW</span></h2>
+      <p>Add an <b>Effect</b> component: <b>Fire</b>, <b>Smoke</b>, <b>Magic</b>, <b>Rain</b>, <b>Snow</b>, <b>Sparkles</b> or <b>Particles</b>. They play in the viewport as soft glowing sprites.</p>
+      <div class="shots">
+        <figure class="shot"><img src="img/fx-fire.jpg" alt="Fire on a block" loading="lazy"><figcaption>Fire</figcaption></figure>
+        <figure class="shot"><img src="img/fx-magic.jpg" alt="Magic particles spiralling up" loading="lazy"><figcaption>Magic</figcaption></figure>
+        <figure class="shot"><img src="img/fx-snow.jpg" alt="Snow falling" loading="lazy"><figcaption>Snow</figcaption></figure>
+      </div>
+      <div class="callout"><p>The viewport preview is drawn by the app's own renderer, not on the graphics chip, and the sprites are drawn over the scene (they are not hidden behind objects). In the Roblox export, Magic, Rain, Snow and Particles become a <code>ParticleEmitter</code> with matching settings; Fire, Smoke and Sparkles use Roblox's own effects. Rain and Snow fall downwards from the object, so put a flat part high up.</p></div>
+    </section>
+
+    <section id="water">
+      <h2>Water simulation <span class="badge-new">NEW</span></h2>
+      <p>Add a <b>Water</b> component to a block. The block becomes the tank and the water fills part of it (set the <b>Water level</b>). Pick <b>Low</b>, <b>Medium</b> or <b>High</b> quality, then press <b>Sim</b> and the water sloshes around.</p>
+      <figure class="shot wide"><img src="img/water.jpg" alt="Water splashing inside a see-through block" loading="lazy"><figcaption>Water in a see-through tank while Sim runs.</figcaption></figure>
+      <p>Objects that fall in behave like they would in water. Press <b>Sim</b> and a <b>Wood</b>, <b>Plastic</b>, <b>Grass</b> or <b>Ice</b> block floats, while <b>Metal</b>, <b>Concrete</b>, <b>Brick</b> or <b>Glass</b> sinks to the bottom of the tank. Things slow down in the water, and they push it aside and splash it.</p>
+      <div class="callout"><p>Low uses about 500 water drops, Medium about 1,500 and High about 3,500. Higher looks smoother but needs a faster phone, so start with Low or Medium. The tank is the object's box (its rotation is ignored) and has no solid walls for objects, only a floor. The water shows in the viewport only, not in rendered images. Keep result does not keep the water.</p>
+      <p><b>In Roblox:</b> the export adds a small Script to the tank. When the game runs it fills the lower part of the tank with <b>Terrain water</b>, and Roblox then floats and slows parts by itself, based on their material. Roblox can't import the Axion water drops themselves.</p></div>
+    </section>
+
+    <section id="shaders">
+      <h2>Node shaders and settings <span class="badge-new">NEW</span></h2>
+      <p>Select an object, open <b>Texture</b> and press <b>Shader nodes...</b>. Add node cards: <b>Pattern</b> (checker, stripes, noise and more), <b>Mix</b>, <b>Multiply</b>, <b>Add</b>, <b>Invert</b>, <b>Brightness</b> and <b>Hue</b>. Each card picks its inputs from the cards above it. The <b>Result</b> card chooses the final colour and can add <b>Glow</b>, <b>See-through</b> and <b>Repeats</b>.</p>
+      <div class="callout"><p>Shaders are baked into a texture, so they show in the viewport and in renders. Like textures, they are not included in OBJ, STL, glTF or Roblox exports. Shader edits can't be undone yet.</p></div>
+      <p><b>Settings</b> (start screen, or View &gt; Settings in the editor) has <b>App size</b>: <b>Mobile</b> keeps the normal size, <b>Desktop</b> makes the layout at least 720 dp wide, handy on a narrow phone. On a wide window like a computer nothing changes.</p>
+    </section>
+
+    <section id="account">
+      <h2>Accounts and languages <span class="badge-new">NEW</span></h2>
+      <p>The start screen has a <b>Language</b> menu: English, Filipino, Español, Português, Français, Deutsch and Bahasa Indonesia. It translates the start screen and the sign-in screen. The editor itself is still in English for now.</p>
+      <p>The first time you open Axion you can <b>create an account</b> with a username and password, <b>sign in with Discord</b>, or <b>continue as guest</b>. Accounts are optional: guests can use everything.</p>
+      <ul>
+        <li>Your username is used as your name in Live rooms.</li>
+        <li>Passwords are stored as salted hashes on the server, never as the password itself. Too many wrong tries locks sign-in for ten minutes.</li>
+        <li>Sign in with Discord opens your browser, then you come back to the app. Axion only asks Discord for your public name.</li>
+        <li>Your projects stay on your device. An account doesn't back them up yet.</li>
+      </ul>
+    </section>
+
+    <section id="textures">
+      <h2>Texture editor <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>View, Texture editor</b> (or <b>Texture editor</b> in an object's Scene panel).</p>
+      <div class="shots two">
+        <figure class="shot"><img src="img/texture-editor.jpg" alt="The texture editor generating bricks" loading="lazy"><figcaption>Paint with a brush, or make a pattern.</figcaption></figure>
+        <figure class="shot"><img src="img/texture-applied.jpg" alt="A block wearing a brick texture" loading="lazy"><figcaption>Apply it to the selected object.</figcaption></figure>
+      </div>
+      <ul>
+        <li>Make textures of 64, 128 or 256 pixels. Paint with a round brush (hard or soft), Fill, or Undo the last stroke.</li>
+        <li>Pattern maker: Checker, Stripes, Dots, Bricks, Wood, Marble, Noise and Gradient, with two colours and a scale. They tile.</li>
+        <li>In an object's panel pick the <b>Texture</b> and how many <b>Repeats</b>. It shows in the viewport and in renders.</li>
+        <li><b>Save PNG</b> writes the image out. Textures are saved with the project (and with Backup).</li>
+      </ul>
+      <div class="callout"><p>There is no UV unwrapping: the image is projected onto each surface from its main direction, so curved shapes can show seams. Textures are not part of the Roblox, OBJ, STL or glTF exports yet (Roblox needs the image uploaded to your account first).</p></div>
+    </section>
+
+    <section id="live">
+      <h2>Live editing with friends <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>Live</b>, then <b>Start a room</b>. Send the room code to a friend; they tap <b>Live</b>, paste it under <i>Join with a code</i> and tap <b>Join</b>. You see the same scene, and each other's changes arrive every second or two. The window also has chat and a list of who is here.</p>
+      <figure class="shot illustration">
+        <div class="mock" aria-label="Illustration of the Live window">
+          <div class="mock-title">Live editing</div>
+          <div class="mock-code">k3f9x2m8a1q7z5tb</div>
+          <div class="mock-people">Ann, Bob, Cleo</div>
+          <div class="mock-chat"><b>Bob</b> I'm adding the roof<br><b>Ann</b> nice, I'll do the windows<br><b>Cleo</b> on it</div>
+        </div>
+        <figcaption>Illustration of the Live window (not a screenshot).</figcaption>
+      </figure>
+      <ul>
+        <li>Changes merge object by object. If two people change the <i>same</i> object at the same moment, the later sync wins for that object.</li>
+        <li>Joining replaces your project's objects with the room's scene. <b>Undo</b> brings yours back.</li>
+        <li>Nothing syncs while you are dragging something or running Sim.</li>
+      </ul>
+      <div class="callout"><p>The room code works like a password: anyone who has it can edit and chat. Rooms go through the relay server and are deleted after a week of no use. A shared scene can be up to 900 KB. It needs an internet connection and the app, not the web preview. The relay must be updated for Live to work (see the repository's <code>mcp/README.md</code>).</p></div>
+    </section>
+
+    <section id="roblox">
+      <h2>Roblox export</h2>
+      <p>Tap <b>Export</b>. On Android files go to <code>Downloads/Axion</code>; on Windows, to an <code>exports</code> folder next to the app. One unit is one stud.</p>
+      <ul class="styled-list">
+        <li><b>Unsculpted shapes:</b> export <code>.rbxmx</code>, then in Studio right-click Workspace and choose <i>Insert from File</i>.</li>
+        <li><b>Sculpted shapes:</b> a model file can't hold mesh data, so export <code>.obj</code> and use Studio's <i>3D Importer</i>.</li>
+        <li><code>.stl</code> is for 3D printing and <code>.glb</code> for other 3D programs.</li>
+      </ul>
+    </section>
+
+    <section id="animate">
+      <h2>Animation <span class="badge-new">NEW</span></h2>
+      <p>Tap <b>Animate</b> at the top to open the timeline.</p>
+      <ol class="styled-steps">
+        <li>Set the time by tapping the strip, or press play.</li>
+        <li>Drag an object with Move, Rotate or Resize. A keyframe (diamond) is made. An object's first move also keeps its starting pose at 0 s.</li>
+        <li>Move the time on and drag again. Axion blends between the keyframes.</li>
+        <li>Use <b>Key</b> to keyframe the selected object as it is, <b>Key all</b> for every object, <b>Delete key</b> to remove one. Set the length and <b>Loop</b> under the strip.</li>
+      </ol>
+      <h3>Into Roblox</h3>
+      <p>Tap <b>Export</b>, then <b>Roblox model + animation</b>. You get a <code>.rbxmx</code> with a Script inside, and the same script as a <code>.lua</code> file. In Studio, right-click Workspace, choose <i>Insert from File</i>, and press Play: the parts move.</p>
+      <div class="callout"><p>This animates the parts of the model directly with a script. It is not an Animation Editor asset for a character rig. Sculpted objects are left out, as in the normal model export.</p></div>
+    </section>
+
+    <section id="physics">
+      <h2>Physics and components <span class="badge-new">NEW</span></h2>
+      <p>Select an object, tap <b>Scene</b> and scroll to <b>Physics</b> and <b>Components</b>.</p>
+      <h3>Physics</h3>
+      <ul>
+        <li><b>Anchored</b> objects stay put. Untick it and the object falls, in Roblox too.</li>
+        <li><b>Collides</b>, <b>Material</b> (Plastic, Neon, Wood, Metal, Glass and more), <b>See-through</b>, <b>Bounce</b> and <b>Friction</b> are all exported.</li>
+        <li>Press <b>Sim</b> to watch it in Axion: unanchored objects drop and collide. <b>Keep result</b> keeps where they landed (Undo goes back), <b>Reset</b> puts everything back. Collisions use boxes, so rotated shapes are approximate.</li>
+      </ul>
+      <h3>Components</h3>
+      <ul>
+        <li><b>Lights</b>: point or spot, with colour, brightness and range.</li>
+        <li><b>Sounds</b>: paste a Roblox sound ID, set volume and loop.</li>
+        <li><b>Effects</b>: fire, smoke, sparkles, particles, magic, rain and snow (see Glowing particles above).</li>
+        <li><b>Water</b>: a tank of simulated water with Low, Medium and High quality (see Water simulation above).</li>
+        <li><b>Scripts</b>: type Lua that runs on that part. It opens a big text box with your keyboard.</li>
+      </ul>
+      <p>They all become children of the part in the exported <code>.rbxmx</code>.</p>
+    </section>
+
+    <section id="ai">
+      <h2>AI control <span class="badge-new">MCP</span></h2>
+      <p>An AI app that supports remote MCP connectors, such as Claude, can build in your open project.</p>
+      <ol class="styled-steps">
+        <li>Open a project, tap <b>AI</b> and tick <i>Let an AI edit this project</i>.</li>
+        <li>Tap <b>Copy link</b>.</li>
+        <li>In Claude, open the connector settings, add a custom connector and paste the link.</li>
+        <li>Put Axion and Claude side by side (split screen or a floating window), then ask, for example, <i>"build a small house in Axion"</i>.</li>
+      </ol>
+      <div class="callout">
+        <p>The AI can add, move, resize, rotate, recolor, rename and delete shapes, set physics (anchored, material, bounce and more), and add lights, sounds, effects and scripts. It can't sculpt. <b>Undo</b> takes its changes back.</p>
+        <p>The link works like a password: anyone who has it can edit your project while AI control is on. <b>New link</b> cancels the old one. While it is on, the project's object list passes through a relay server.</p>
+      </div>
+    </section>
+
+    <section id="notes">
+      <h2>Release notes</h2>
+      <h3>Latest</h3>
+      <ul class="styled-list">
+        <li>Node shaders, and a Settings page with App size (Mobile or Desktop, 720 dp).</li>
+        <li>Water now floats or sinks objects, splashes, and becomes Terrain water in the Roblox export.</li>
+        <li>Windows EXE download.</li>
+        <li>Accounts: username and password or Discord, and a language menu on the start screen.</li>
+        <li>New mesh shapes (Plane, Cube, Circle, UV and Ico Sphere, Cylinder, Cone, Torus, Grid, Capsule) and a Camera object.</li>
+        <li>Edit mode: vertex, edge and face selection, extrude, subdivide, delete and transform.</li>
+        <li>Modifiers: Subdivision Surface, Mirror, Array, Solidify, Smooth and Twist.</li>
+        <li>Render image: light, shadows, metal, glass and glow, saved as PNG.</li>
+        <li>Magic, Rain and Snow effects with a glowing preview.</li>
+        <li>Texture editor: paint, pattern maker, apply to objects.</li>
+        <li>Live editing with friends, with chat.</li>
+        <li>Physics (Anchored, material, bounce, a Sim preview) and components (lights, sounds, effects, scripts), exported to Roblox.</li>
+        <li>Axion: new name, icon and look. Animate mode with a timeline, and Roblox animation export.</li>
+        <li>AI control: an AI app can add, move, recolor and delete shapes in your open project.</li>
+        <li>Editor-style start screen and layout, with orange selection outlines.</li>
+        <li>Names are typed with the phone's keyboard.</li>
+        <li>New app icon, and in-app updates on Android.</li>
+        <li>iOS is no longer supported.</li>
+      </ul>
+    </section>
+
+    <section id="contact">
+      <h2>Contact us</h2>
+      <p>Questions, bugs or ideas? Send us an email and we will get back to you.</p>
+      <p><a class="button" href="mailto:axioncorpofficial@gmail.com">axioncorpofficial@gmail.com</a></p>
+      <p class="dim">When you report a bug, say your phone, whether it is Android or Windows, and what you tapped just before it happened.</p>
+    </section>
+
+    <section id="about">
+      <h2>About</h2>
+      <p>Axion is an independent project built with <a href="https://github.com/emilk/egui">egui</a>. It is not affiliated with the Blender Foundation or Roblox. Ferris the crab is by Karen Rustad Tölva (public domain).</p>
+      <p><a class="source-link" href="https://github.com/coder-gpt/Axion-">Source code (GPL-3.0) &rarr;</a></p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="foot-bar">
+      <div class="foot-brand">
+        <img class="foot-logo" src="icon.png" alt="">
+        <div><b>Axion<sup class="tm">™</sup></b><span>3D modeling, sculpting and animation on your phone.</span></div>
+      </div>
+      <div class="foot-links">
+        <a href="#download">Download</a>
+        <a href="#notes">Release notes</a>
+        <a href="mailto:axioncorpofficial@gmail.com">axioncorpofficial@gmail.com</a>
+        <a href="https://github.com/coder-gpt/Axion-">Source code</a>
+        <a href="https://github.com/coder-gpt/Axion-/blob/main/LICENSE">License (GPL-3.0)</a>
+      </div>
+    </div>
+    <p class="foot-note"><b>Heads up:</b> deleting the app deletes the projects stored in it. Use <b>Export</b>, then <b>Project backup</b>, for a copy.</p>
+    <p class="foot-small">© 2026 Axion Corporation. All rights reserved. Axion™ is not affiliated with Roblox or Blender.</p>
+  </footer>
+
+  <script>
+    // Show published versions, and grey out downloads that don't exist yet.
+    for (const link of document.querySelectorAll("[data-check]")) {
+      const path = link.dataset.check;
+      fetch(path + "?t=" + Date.now())
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(release => {
+          const badge = document.querySelector(`[data-version="${path}"]`);
+          badge.textContent = "v" + release.version;
+          badge.classList.add("is-live");
+        })
+        .catch(() => link.setAttribute("aria-disabled", "true"));
+    }
+
+    // Highlight the section you are reading in the top bar.
+    const links = [...document.querySelectorAll(".nav-scroll a")];
+    const seen = new Map(links.map(a => [a.getAttribute("href").slice(1), a]));
+    const spy = new IntersectionObserver(entries => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        links.forEach(a => a.classList.remove("on"));
+        const a = seen.get(e.target.id);
+        if (a) { a.classList.add("on"); a.scrollIntoView({ inline: "center", block: "nearest" }); }
+      }
+    }, { rootMargin: "-30% 0px -60% 0px" });
+    for (const id of seen.keys()) { const el = document.getElementById(id); if (el) spy.observe(el); }
+  </script>
+</body>
+</html>
