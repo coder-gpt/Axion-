@@ -30,6 +30,7 @@
         <a href="#render">Renders</a>
         <a href="#effects">Particles</a>
         <a href="#water">Water</a>
+        <a href="#shaders">Shaders</a>
         <a href="#textures">Textures</a>
         <a href="#live">Live</a>
         <a href="#account">Account</a>
@@ -209,6 +210,13 @@
       <p><b>In Roblox:</b> the export adds a small Script to the tank. When the game runs it fills the lower part of the tank with <b>Terrain water</b>, and Roblox then floats and slows parts by itself, based on their material. Roblox can't import the Axion water drops themselves.</p></div>
     </section>
 
+    <section id="shaders">
+      <h2>Node shaders and settings <span class="badge-new">NEW</span></h2>
+      <p>Select an object, open <b>Texture</b> and press <b>Shader nodes...</b>. Add node cards: <b>Pattern</b> (checker, stripes, noise and more), <b>Mix</b>, <b>Multiply</b>, <b>Add</b>, <b>Invert</b>, <b>Brightness</b> and <b>Hue</b>. Each card picks its inputs from the cards above it. The <b>Result</b> card chooses the final colour and can add <b>Glow</b>, <b>See-through</b> and <b>Repeats</b>.</p>
+      <div class="callout"><p>Shaders are baked into a texture, so they show in the viewport and in renders. Like textures, they are not included in OBJ, STL, glTF or Roblox exports. Shader edits can't be undone yet.</p></div>
+      <p><b>Settings</b> (start screen, or View &gt; Settings in the editor) has <b>App size</b>: <b>Mobile</b> keeps the normal size, <b>Desktop</b> makes the layout at least 720 dp wide, handy on a narrow phone. On a wide window like a computer nothing changes.</p>
+    </section>
+
     <section id="account">
       <h2>Accounts and languages <span class="badge-new">NEW</span></h2>
       <p>The start screen has a <b>Language</b> menu: English, Filipino, Español, Português, Français, Deutsch and Bahasa Indonesia. It translates the start screen and the sign-in screen. The editor itself is still in English for now.</p>
@@ -320,6 +328,7 @@
       <h2>Release notes</h2>
       <h3>Latest</h3>
       <ul class="styled-list">
+        <li>Node shaders, and a Settings page with App size (Mobile or Desktop, 720 dp).</li>
         <li>Water now floats or sinks objects, splashes, and becomes Terrain water in the Roblox export.</li>
         <li>Windows EXE download.</li>
         <li>Accounts: username and password or Discord, and a language menu on the start screen.</li>

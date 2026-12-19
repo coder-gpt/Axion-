@@ -690,3 +690,59 @@ fn big_scenes_stay_light() {
         assert!(s.light_mesh().is_closed(), "{s:?} is closed");
     }
 }
+
+#[test]
+fn shader_graphs_bake_and_apply() {
+    use crate::shader::{Graph, Kind, Src};
+    use crate::texture::Pattern;
+    let mut g = Graph::default();
+    // A checker, inverted: the corners swap from light to dark.
+    let first = g.bake("a").sample(0.01, 0.01);
+    g.add(4);
+    assert_eq!(g.output.color, Src::Node(1));
+    let inverted = g.bake("b").sample(0.01, 0.01);
+    for c in 0..3 {
+        assert!((first[c] as i32 + inverted[c] as i32 - 255).abs() <= 1, "channel {c}: {first:?} {inverted:?}");
+    }
+    // Removing the first node keeps the graph valid: the invert falls back to grey.
+    g.remove(0);
+    assert_eq!(g.nodes.len(), 1);
+    assert_eq!(g.nodes[0].inputs().first().map(|s| **s), Some(Src::Color([128, 128, 128])));
+    assert_eq!(g.output.color, Src::Node(0));
+    // Mixing with a hue shift and a multiply never panics, and Pattern nodes keep their kind.
+    g.add(1);
+    g.add(6);
+    g.add(2);
+    g.nodes[0] = Kind::Pattern { pattern: Pattern::Bricks, a: [60, 60, 60], b: [180, 70, 50], cells: 6, seed: 3 };
+    let t = g.bake("c");
+    assert_eq!(t.size, 128);
+    // Round trip through JSON, as a saved project does.
+    let again: Graph = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    assert_eq!(again, g);
+    // Applying puts the baked texture on the object.
+    let mut p = Project::new("s".into(), Template::Empty);
+    p.add(Shape::Block);
+    g.output.glow = true;
+    g.output.see_through = 0.25;
+    let o = p.objects.last_mut().unwrap();
+    g.apply(o, &mut p.textures);
+    let name = format!("Shader {}", o.name);
+    assert_eq!(o.texture.as_deref(), Some(name.as_str()));
+    assert_eq!(o.material, crate::scene::Material::Neon);
+    assert!((o.transparency - 0.25).abs() < 1e-6);
+    assert!(p.textures.iter().any(|t| t.name == name));
+}
+
+#[test]
+fn desktop_size_is_at_least_720_dp() {
+    use crate::settings::AppSize;
+    // A 384 dp phone at density 2.75 is 1056 px wide.
+    let native = 2.75;
+    assert_eq!(AppSize::Mobile.scale(1056.0, native), native);
+    let s = AppSize::Desktop.scale(1056.0, native);
+    assert!((1056.0 / s - 720.0).abs() < 0.5, "{s}");
+    // Already wide enough (a computer): nothing changes.
+    assert_eq!(AppSize::Desktop.scale(1920.0, 1.0), 1.0);
+    assert_eq!(AppSize::from_code("desktop"), AppSize::Desktop);
+    assert_eq!(AppSize::from_code("anything"), AppSize::Mobile);
+}

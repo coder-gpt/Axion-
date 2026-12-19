@@ -12,7 +12,7 @@ pub struct Texture {
     pub rgba: Vec<u8>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Pattern {
     Checker,
     Stripes,

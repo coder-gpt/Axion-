@@ -29,6 +29,7 @@ const STORAGE_KEY: &str = "projects";
 const LAST_KEY: &str = "last_project";
 const AI_KEY: &str = "ai_key";
 const LANG_KEY: &str = "language";
+const SIZE_KEY: &str = "app_size";
 const GUEST_KEY: &str = "guest";
 const TOKEN_KEY: &str = "session_token";
 const USER_KEY: &str = "session_user";
@@ -119,6 +120,9 @@ pub struct Editor {
     edit: EditState,
     render: RenderUi,
     tex: TexUi,
+    pub settings_open: bool,
+    shaders_open: bool,
+    shader_handle: Option<egui::TextureHandle>,
     live_open: bool,
 }
 
@@ -199,6 +203,9 @@ impl Editor {
             edit: EditState { select: SelMode::Vertex, op: Op::Move, sel: Selection::new() },
             render: RenderUi::default(),
             tex: TexUi::default(),
+            settings_open: false,
+            shaders_open: false,
+            shader_handle: None,
             live_open: false,
         }
     }
@@ -298,6 +305,7 @@ pub struct App {
     ai: Ai,
     live: Live,
     pub lang: crate::i18n::Lang,
+    pub app_size: crate::settings::AppSize,
     pub auth: crate::account::Auth,
 }
 
@@ -336,6 +344,7 @@ impl App {
             last,
             page: first_page,
             lang: crate::i18n::Lang::from_code(&saved(LANG_KEY)),
+            app_size: crate::settings::AppSize::from_code(&saved(SIZE_KEY)),
             auth,
             confirm_delete: None,
             message,
@@ -675,6 +684,9 @@ impl App {
         if ed.tex.open {
             texture_window(ui.ctx(), ed, project);
         }
+        if ed.shaders_open {
+            shader_window(ui.ctx(), ed, project);
+        }
         if ed.live_open {
             live_window(ui.ctx(), &mut self.live, &mut ed.live_open);
         }
@@ -823,6 +835,10 @@ fn view_menu(ui: &mut egui::Ui, ed: &mut Editor, project: &Project) {
     ui.separator();
     if ui.button("Render image...").clicked() {
         ed.render.open = true;
+        ui.close();
+    }
+    if ui.button("Settings...").clicked() {
+        ed.settings_open = true;
         ui.close();
     }
     if ui.button("Texture editor...").clicked() {
@@ -988,6 +1004,173 @@ fn texture_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
             });
         });
     ed.tex.open = open;
+}
+
+/// One input of a shader node: a colour, or the result of an earlier node.
+fn shader_source(ui: &mut egui::Ui, node: usize, label: &str, src: &mut crate::shader::Src, earlier: usize) -> bool {
+    use crate::shader::Src;
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let text = match src {
+            Src::Color(_) => "Colour".to_string(),
+            Src::Node(n) => format!("Node {}", *n + 1),
+        };
+        egui::ComboBox::from_id_salt(("shader-src", node, label)).selected_text(text).show_ui(ui, |ui| {
+            if ui.selectable_label(matches!(src, Src::Color(_)), "Colour").clicked() && !matches!(src, Src::Color(_)) {
+                *src = Src::Color([200, 200, 200]);
+                changed = true;
+            }
+            for n in 0..earlier {
+                if ui.selectable_label(*src == Src::Node(n), format!("Node {}", n + 1)).clicked() {
+                    *src = Src::Node(n);
+                    changed = true;
+                }
+            }
+        });
+        if let Src::Color(c) = src {
+            changed |= ui.color_edit_button_srgb(c).changed();
+        }
+    });
+    changed
+}
+
+fn shader_node(ui: &mut egui::Ui, k: usize, node: &mut crate::shader::Kind) -> bool {
+    use crate::shader::Kind;
+    let mut changed = false;
+    match node {
+        Kind::Pattern { pattern, a, b, cells, seed } => {
+            ui.horizontal_wrapped(|ui| {
+                for p in Pattern::ALL {
+                    changed |= ui.selectable_value(pattern, p, p.name()).changed();
+                }
+            });
+            ui.horizontal(|ui| {
+                changed |= ui.color_edit_button_srgb(a).changed();
+                changed |= ui.color_edit_button_srgb(b).changed();
+                changed |= ui.add(egui::Slider::new(cells, 1..=32).text("Scale")).changed();
+            });
+            if ui.small_button("Change the random look").clicked() {
+                *seed = seed.wrapping_add(1);
+                changed = true;
+            }
+        }
+        Kind::Mix { a, b, amount } => {
+            changed |= shader_source(ui, k, "A", a, k);
+            changed |= shader_source(ui, k, "B", b, k);
+            changed |= ui.add(egui::Slider::new(amount, 0.0..=1.0).text("Amount")).changed();
+        }
+        Kind::Multiply { a, b } | Kind::Add { a, b } => {
+            changed |= shader_source(ui, k, "A", a, k);
+            changed |= shader_source(ui, k, "B", b, k);
+        }
+        Kind::Invert { a } => changed |= shader_source(ui, k, "In", a, k),
+        Kind::Brightness { a, amount } => {
+            changed |= shader_source(ui, k, "In", a, k);
+            changed |= ui.add(egui::Slider::new(amount, -1.0..=1.0).text("Amount")).changed();
+        }
+        Kind::Hue { a, degrees } => {
+            changed |= shader_source(ui, k, "In", a, k);
+            changed |= ui.add(egui::Slider::new(degrees, 0.0..=360.0).text("Degrees")).changed();
+        }
+    }
+    changed
+}
+
+/// Node shaders: a graph of colour nodes, baked into a texture for the selected object.
+fn shader_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
+    use crate::shader::{Graph, Kind};
+    let mut open = true;
+    let selected = ed.selected.filter(|i| *i < project.objects.len());
+    let handle = &mut ed.shader_handle;
+    egui::Window::new("Shader nodes")
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(330.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.0).clamp(160.0, 560.0)).show(ui, |ui| {
+                let Some(i) = selected else {
+                    ui.weak("Select an object first.");
+                    return;
+                };
+                let (objects, textures) = (&mut project.objects, &mut project.textures);
+                let o = &mut objects[i];
+                ui.strong(format!("Shader for {}", o.name));
+                let Some(mut g) = o.shader.take() else {
+                    ui.weak("Make the look of this object from nodes: patterns, mixing and colour tweaks.");
+                    if ui.button("Start a shader").clicked() {
+                        let g = Graph::default();
+                        g.apply(o, textures);
+                        o.shader = Some(g);
+                    }
+                    return;
+                };
+                let mut changed = false;
+                let mut remove = None;
+                for k in 0..g.nodes.len() {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(format!("{}. {}", k + 1, g.nodes[k].name()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Delete").clicked() {
+                                    remove = Some(k);
+                                }
+                            });
+                        });
+                        changed |= shader_node(ui, k, &mut g.nodes[k]);
+                    });
+                }
+                if let Some(k) = remove {
+                    g.remove(k);
+                    changed = true;
+                }
+                if g.nodes.len() < 12 {
+                    ui.menu_button("+ Add node", |ui| {
+                        for (n, name) in Kind::NAMES.iter().enumerate() {
+                            if ui.button(*name).clicked() {
+                                g.add(n);
+                                changed = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                ui.group(|ui| {
+                    ui.strong("Result");
+                    changed |= shader_source(ui, 99, "Colour", &mut g.output.color, g.nodes.len());
+                    changed |= ui.checkbox(&mut g.output.glow, "Glow").changed();
+                    changed |= ui.add(egui::Slider::new(&mut g.output.see_through, 0.0..=1.0).text("See-through")).changed();
+                    changed |= ui.add(egui::Slider::new(&mut g.output.repeats, 0.1..=16.0).logarithmic(true).text("Repeats")).changed();
+                });
+                if changed {
+                    g.apply(o, textures);
+                }
+                let name = format!("Shader {}", o.name);
+                if let Some(tex) = textures.iter().find(|t| t.name == name) {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([tex.size as usize, tex.size as usize], &tex.rgba);
+                    match handle {
+                        Some(h) => h.set(image, egui::TextureOptions::NEAREST),
+                        None => *handle = Some(ui.ctx().load_texture("shader-preview", image, egui::TextureOptions::NEAREST)),
+                    }
+                    if let Some(h) = handle {
+                        let side = ui.available_width().min(160.0);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                        ui.painter().image(h.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    }
+                }
+                let mut keep = true;
+                if ui.button("Remove shader").clicked() {
+                    textures.retain(|t| t.name != name);
+                    o.texture = None;
+                    keep = false;
+                }
+                if keep {
+                    o.shader = Some(g);
+                }
+            });
+        });
+    ed.shaders_open = open;
 }
 
 /// Realistic still image: lights, shadows, metal, glass and glow.
@@ -1171,6 +1354,9 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             }
             if ui.button("Texture editor...").clicked() {
                 ed.tex.open = true;
+            }
+            if ui.button("Shader nodes...").clicked() {
+                ed.shaders_open = true;
             }
         }
         if o.shape != Shape::Camera {
@@ -2123,8 +2309,12 @@ impl eframe::App for App {
             }
             None => {}
         }
+        self.app_size.apply(ui.ctx());
         if self.editor.is_some() {
             self.editor_screen(ui);
+            if self.editor.as_ref().is_some_and(|e| e.settings_open) {
+                self.settings_window(ui.ctx());
+            }
         } else {
             self.start_screen(ui);
         }
@@ -2137,6 +2327,7 @@ impl eframe::App for App {
         }
         storage.set_string(AI_KEY, self.ai.key.clone());
         storage.set_string(LANG_KEY, self.lang.code().to_string());
+        storage.set_string(SIZE_KEY, self.app_size.code().to_string());
         storage.set_string(GUEST_KEY, if self.auth.guest { "1" } else { "" }.to_string());
         let (token, user) = self.auth.account.as_ref().map_or((String::new(), String::new()), |a| (a.token.clone(), a.name.clone()));
         storage.set_string(TOKEN_KEY, token);

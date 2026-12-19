@@ -58,6 +58,9 @@ pub struct Object {
     /// Texture repeats per 4 studs.
     #[serde(default = "default_tex_scale")]
     pub tex_scale: f32,
+    /// Node shader that made the object's texture.
+    #[serde(default)]
+    pub shader: Option<crate::shader::Graph>,
 }
 
 fn default_tex_scale() -> f32 {
@@ -232,6 +235,7 @@ impl Object {
             fov: default_fov(),
             texture: None,
             tex_scale: 1.0,
+            shader: None,
         }
     }
 

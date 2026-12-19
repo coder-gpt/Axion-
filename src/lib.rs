@@ -21,6 +21,8 @@ mod physics;
 mod platform;
 mod render;
 mod scene;
+mod settings;
+mod shader;
 mod sculpt;
 mod splash;
 mod theme;

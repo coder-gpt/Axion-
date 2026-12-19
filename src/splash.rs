@@ -19,6 +19,7 @@ pub enum Page {
     Notes,
     Credits,
     Login,
+    Settings,
 }
 
 impl App {
@@ -89,6 +90,10 @@ impl App {
         ui.add_space(4.0);
         let l = self.lang;
         self.account_row(ui);
+        if menu_row(ui, Icon::Key, tr(l, "Settings")).clicked() {
+            self.page = Page::Settings;
+        }
+        ui.add_space(4.0);
         ui.label(egui::RichText::new(tr(l, "New project")).size(12.0).color(theme::DIM));
         let tiles = [
             (Icon::Move, "General", "One block", Template::Block),
@@ -166,6 +171,38 @@ impl App {
             }
         }
         ui.add_space(4.0);
+    }
+
+    /// App size, language and account. Shown as a page on the start screen and as a window in the editor.
+    pub fn settings_body(&mut self, ui: &mut egui::Ui, with_language: bool) {
+        let l = self.lang;
+        ui.label(egui::RichText::new(tr(l, "App size")).size(12.0).color(theme::DIM));
+        egui::ComboBox::from_id_salt("app-size").selected_text(tr(l, self.app_size.name())).show_ui(ui, |ui| {
+            for size in crate::settings::AppSize::ALL {
+                ui.selectable_value(&mut self.app_size, size, tr(l, size.name()));
+            }
+        });
+        if self.app_size == crate::settings::AppSize::Desktop {
+            ui.weak(tr(l, "Desktop lays the app out at least 720 dp wide, like a computer. Everything gets smaller."));
+        }
+        ui.add_space(8.0);
+        if with_language {
+            self.language_row(ui);
+            ui.add_space(8.0);
+        }
+        self.account_row(ui);
+    }
+
+    pub fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        egui::Window::new(tr(self.lang, "Settings")).open(&mut open).collapsible(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            self.settings_body(ui, true);
+        });
+        if !open {
+            if let Some(e) = &mut self.editor {
+                e.settings_open = false;
+            }
+        }
     }
 
     fn login_page(&mut self, ui: &mut egui::Ui) {
@@ -310,6 +347,7 @@ impl App {
                 ui.label("Built with Rust and egui.");
             }
             Page::Splash | Page::Login => {}
+            Page::Settings => self.settings_body(ui, false),
         }
     }
 
