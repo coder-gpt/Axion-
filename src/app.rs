@@ -435,7 +435,7 @@ impl App {
         let icons = &self.icons;
         let message = &mut self.message;
         let logo = egui::Image::new((self.logo.id(), Vec2::splat(30.0))).corner_radius(8);
-        let wide = ui.available_width() > 800.0;
+        let wide = ui.available_width() > if self.app_size == crate::settings::AppSize::Desktop { 700.0 } else { 800.0 };
         let mut leave = false;
         let mut key_request = None;
         let mut sim_end = None;
