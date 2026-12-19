@@ -60,6 +60,12 @@ label = "Axion"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 icon = "@mipmap/ic_launcher"
 
+# Split screen, rotation and window resizing must not restart the activity: a restart
+# leaves the app with a black surface. Android then just sends a resize.
+[package.metadata.android.application.activity]
+config_changes = "orientation|keyboardHidden|keyboard|navigation|screenSize|smallestScreenSize|screenLayout|density|uiMode|layoutDirection|fontScale"
+resizeable_activity = true
+
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
 
