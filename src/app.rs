@@ -30,6 +30,7 @@ const LAST_KEY: &str = "last_project";
 const AI_KEY: &str = "ai_key";
 const LANG_KEY: &str = "language";
 const SIZE_KEY: &str = "app_size";
+const EXT_KEY: &str = "extensions";
 const GUEST_KEY: &str = "guest";
 const TOKEN_KEY: &str = "session_token";
 const USER_KEY: &str = "session_user";
@@ -49,6 +50,8 @@ pub enum Tool {
     Sculpt,
     /// Vertex, edge and face editing; the move/rotate/resize choice lives in `EditState`.
     Edit,
+    /// Grease Pencil drawing.
+    Pencil,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +96,7 @@ enum Mode {
     Object,
     Sculpt,
     Edit,
+    Pencil,
     Animate,
 }
 
@@ -121,7 +125,19 @@ pub struct Editor {
     render: RenderUi,
     tex: TexUi,
     pub settings_open: bool,
+    /// Viewport look: ambient occlusion, glow and a sky.
+    pub eevee: bool,
     shaders_open: bool,
+    geo_open: bool,
+    ext_open: bool,
+    ext_draft: String,
+    ext_status: String,
+    pencil_color: [u8; 3],
+    pencil_width: f32,
+    /// View direction the stroke being drawn lies across.
+    pencil_plane: Option<V3>,
+    /// Objects as they were before the geometry-node edit in progress, for Undo.
+    geo_before: Option<Vec<Object>>,
     shader_handle: Option<egui::TextureHandle>,
     live_open: bool,
 }
@@ -172,6 +188,7 @@ impl Default for TexUi {
 pub struct RenderUi {
     open: bool,
     quality: Option<Quality>,
+    engine: raytrace::Engine,
     job: Option<Arc<Job>>,
     texture: Option<egui::TextureHandle>,
     size: (usize, usize),
@@ -204,7 +221,16 @@ impl Editor {
             render: RenderUi::default(),
             tex: TexUi::default(),
             settings_open: false,
+            eevee: false,
             shaders_open: false,
+            geo_open: false,
+            ext_open: false,
+            ext_draft: String::new(),
+            ext_status: String::new(),
+            pencil_color: [30, 30, 30],
+            pencil_width: 0.08,
+            pencil_plane: None,
+            geo_before: None,
             shader_handle: None,
             live_open: false,
         }
@@ -257,7 +283,8 @@ impl Editor {
         match mode {
             Mode::Sculpt => self.tool = Tool::Sculpt,
             Mode::Edit => self.tool = Tool::Edit,
-            _ if matches!(self.tool, Tool::Sculpt | Tool::Edit) => self.tool = Tool::Move,
+            Mode::Pencil => self.tool = Tool::Pencil,
+            _ if matches!(self.tool, Tool::Sculpt | Tool::Edit | Tool::Pencil) => self.tool = Tool::Move,
             _ => {}
         }
     }
@@ -267,6 +294,7 @@ impl Editor {
             (true, _) => Mode::Animate,
             (false, Tool::Sculpt) => Mode::Sculpt,
             (false, Tool::Edit) => Mode::Edit,
+            (false, Tool::Pencil) => Mode::Pencil,
             _ => Mode::Object,
         }
     }
@@ -337,6 +365,7 @@ impl App {
         let mut auth = crate::account::Auth::new(saved(TOKEN_KEY), saved(USER_KEY), guest);
         auth.verify(&cc.egui_ctx);
         let first_page = if auth.account.is_none() && !auth.guest { Page::Login } else { Page::Splash };
+        crate::extensions::load(&saved(EXT_KEY));
         App {
             projects,
             library: Library::new(),
@@ -445,7 +474,7 @@ impl App {
             ui.horizontal(|ui| {
                 leave = ui.add(egui::Button::image(logo)).on_hover_text("Start screen").clicked();
                 let mut mode = ed.mode();
-                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Edit, "Edit"), (Mode::Animate, "Animate")] {
+                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Edit, "Edit"), (Mode::Pencil, "Pencil"), (Mode::Animate, "Animate")] {
                     ui.selectable_value(&mut mode, m, name);
                 }
                 if mode != ed.mode() {
@@ -495,6 +524,24 @@ impl App {
                     }
                 });
                 ui.menu_button("Object", |ui| object_menu(ui, ed, project));
+                ui.menu_button("Extensions", |ui| {
+                    let list: Vec<(String, String, String)> = crate::extensions::with(|v| v.iter().filter(|e| e.on).map(|e| (e.name.clone(), e.about.clone(), e.source.clone())).collect());
+                    for (name, about, source) in list {
+                        if ui.button(&name).on_hover_text(about).clicked() {
+                            ed.checkpoint(project);
+                            *message = match crate::extensions::run(&source, project, ed.selected) {
+                                Ok(done) => format!("{name}: {done}"),
+                                Err(e) => format!("{name} stopped: {e}"),
+                            };
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Manage extensions...").clicked() {
+                        ed.ext_open = true;
+                        ui.close();
+                    }
+                });
                 ui.menu_button("Export", |ui| {
                     for format in Format::ALL {
                         if ui.button(format.label()).clicked() {
@@ -552,6 +599,7 @@ impl App {
                     ui.weak("Tap an object to select it. Drag to orbit, pinch to zoom.");
                 }
                 Tool::Edit => edit_bar(ui, ed, project, library),
+                Tool::Pencil => pencil_bar(ui, ed, project),
             }
             if !message.is_empty() {
                 ui.horizontal(|ui| {
@@ -686,6 +734,12 @@ impl App {
         }
         if ed.shaders_open {
             shader_window(ui.ctx(), ed, project);
+        }
+        if ed.geo_open {
+            geo_window(ui.ctx(), ed, project);
+        }
+        if ed.ext_open {
+            extensions_window(ui.ctx(), ed, project);
         }
         if ed.live_open {
             live_window(ui.ctx(), &mut self.live, &mut ed.live_open);
@@ -833,6 +887,7 @@ fn view_menu(ui: &mut egui::Ui, ed: &mut Editor, project: &Project) {
         ui.close();
     }
     ui.separator();
+    ui.checkbox(&mut ed.eevee, "Eevee look (real-time)").on_hover_text("Soft contact shadows, glow and a sky in the viewport. Switch it off on a slow phone.");
     if ui.button("Render image...").clicked() {
         ed.render.open = true;
         ui.close();
@@ -1173,11 +1228,347 @@ fn shader_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
     ed.shaders_open = open;
 }
 
+/// Install, run, share and remove extensions (scripts).
+fn extensions_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
+    let mut open = true;
+    egui::Window::new("Extensions")
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(340.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.0).clamp(160.0, 580.0)).show(ui, |ui| {
+                ui.weak("Extensions are small scripts that add objects to your project. They can't reach files or the internet. Only install scripts you trust or have read.");
+                let mut run = None;
+                let mut remove = None;
+                let mut copy = None;
+                crate::extensions::with(|list| {
+                    for (k, e) in list.iter_mut().enumerate() {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut e.on, "");
+                                ui.strong(&e.name);
+                            });
+                            if !e.about.is_empty() {
+                                ui.weak(&e.about);
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button("Run").clicked() {
+                                    run = Some(k);
+                                }
+                                if ui.button("Copy script").clicked() {
+                                    copy = Some(k);
+                                }
+                                if ui.button("Remove").clicked() {
+                                    remove = Some(k);
+                                }
+                            });
+                        });
+                    }
+                    if let Some(k) = copy {
+                        ctx.copy_text(list[k].source.clone());
+                        ed.ext_status = format!("Copied {}.", list[k].name);
+                    }
+                    if let Some(k) = remove {
+                        list.remove(k);
+                        run = None;
+                    }
+                    if let Some(k) = run {
+                        let (name, source) = (list[k].name.clone(), list[k].source.clone());
+                        ed.checkpoint(project);
+                        ed.ext_status = match crate::extensions::run(&source, project, ed.selected) {
+                            Ok(done) => format!("{name}: {done}"),
+                            Err(e) => format!("{name} stopped: {e}"),
+                        };
+                    }
+                });
+                ui.separator();
+                ui.strong("Install an extension");
+                crate::keyboard::text_area(ui, &mut ed.ext_draft, "Paste or type a script");
+                ui.horizontal(|ui| {
+                    if ui.button("Install").clicked() && !ed.ext_draft.trim().is_empty() {
+                        let e = crate::extensions::parse(&ed.ext_draft);
+                        ed.ext_status = format!("Installed {}.", e.name);
+                        crate::extensions::with(|list| {
+                            list.retain(|x| x.name != e.name);
+                            list.push(e);
+                        });
+                        ed.ext_draft.clear();
+                    }
+                });
+                if !ed.ext_status.is_empty() {
+                    ui.label(&ed.ext_status);
+                }
+                ui.collapsing("Script commands", |ui| {
+                    ui.weak("add_block, add_ball, add_cylinder, add_wedge (name, x, y, z, width, height, depth)\ncolor(r, g, b), material(\"Neon\"), rotate(x, y, z), transparency(0..1), anchored(true)\nrand(), object_count(), selected_x(), selected_y(), selected_z()\nLoops and maths work too: for i in 0..10 { ... }, sin, cos, PI()\nStyle commands apply to the object added just before them.");
+                });
+            });
+        });
+    ed.ext_open = open;
+}
+
+/// Geometry nodes: a chain of procedural steps that rebuilds the object's mesh.
+fn geo_window(ctx: &egui::Context, ed: &mut Editor, project: &mut Project) {
+    use crate::geonodes::{Kind, Node};
+    let mut open = true;
+    let selected = ed.selected.filter(|i| *i < project.objects.len());
+    let before_geo = selected.map(|i| project.objects[i].geo.clone());
+    egui::Window::new("Geometry nodes")
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(330.0)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.0).clamp(160.0, 560.0)).show(ui, |ui| {
+                let Some(i) = selected else {
+                    ui.weak("Select an object first.");
+                    return;
+                };
+                let o = &mut project.objects[i];
+                ui.strong(format!("Geometry nodes for {}", o.name));
+                ui.weak("Each card changes the geometry from the card above. The stored mesh is never changed.");
+                let mut g = o.geo.take().unwrap_or_default();
+                let mut remove = None;
+                let mut swap = None;
+                for k in 0..g.nodes.len() {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut g.nodes[k].on, "");
+                            ui.strong(format!("{}. {}", k + 1, g.nodes[k].kind.name()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Delete").clicked() {
+                                    remove = Some(k);
+                                }
+                                if k > 0 && ui.small_button("Up").clicked() {
+                                    swap = Some(k);
+                                }
+                            });
+                        });
+                        match &mut g.nodes[k].kind {
+                            Kind::Array { count, offset } => {
+                                ui.add(egui::Slider::new(count, 1..=32).text("Count"));
+                                ui.add(egui::Slider::new(&mut offset.x, -3.0..=3.0).text("Offset X"));
+                                ui.add(egui::Slider::new(&mut offset.y, -3.0..=3.0).text("Offset Y"));
+                                ui.add(egui::Slider::new(&mut offset.z, -3.0..=3.0).text("Offset Z"));
+                            }
+                            Kind::Radial { count, radius } => {
+                                ui.add(egui::Slider::new(count, 1..=48).text("Count"));
+                                ui.add(egui::Slider::new(radius, 0.0..=20.0).text("Radius"));
+                            }
+                            Kind::Grid { x, z, gap } => {
+                                ui.add(egui::Slider::new(x, 1..=16).text("Across"));
+                                ui.add(egui::Slider::new(z, 1..=16).text("Deep"));
+                                ui.add(egui::Slider::new(gap, 0.5..=4.0).text("Gap"));
+                            }
+                            Kind::Scatter { count, seed, shape, size } => {
+                                ui.add(egui::Slider::new(count, 1..=600).text("Count"));
+                                ui.add(egui::Slider::new(size, 0.02..=0.5).text("Size"));
+                                ui.add(egui::Slider::new(seed, 1..=999).text("Seed"));
+                                ui.horizontal(|ui| {
+                                    for s in [Shape::Ball, Shape::Block, Shape::Cylinder, Shape::Wedge] {
+                                        ui.selectable_value(shape, s, s.name());
+                                    }
+                                });
+                            }
+                            Kind::Noise { strength, scale, seed } => {
+                                ui.add(egui::Slider::new(strength, 0.0..=1.0).text("Strength"));
+                                ui.add(egui::Slider::new(scale, 0.5..=12.0).text("Scale"));
+                                ui.add(egui::Slider::new(seed, 1..=999).text("Seed"));
+                            }
+                            Kind::Wave { amount, length, vertical } => {
+                                ui.add(egui::Slider::new(amount, 0.0..=1.0).text("Height"));
+                                ui.add(egui::Slider::new(length, 0.1..=4.0).text("Length"));
+                                ui.checkbox(vertical, "Up and down");
+                            }
+                            Kind::Spherify { amount } => {
+                                ui.add(egui::Slider::new(amount, -1.0..=1.0).text("Amount"));
+                            }
+                        }
+                    });
+                }
+                if let Some(k) = remove {
+                    g.nodes.remove(k);
+                }
+                if let Some(k) = swap {
+                    g.nodes.swap(k, k - 1);
+                }
+                if g.nodes.len() < 10 {
+                    ui.menu_button("+ Add node", |ui| {
+                        for kind in Kind::presets() {
+                            if ui.button(kind.name()).clicked() {
+                                g.nodes.push(Node::new(kind));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                if g.nodes.is_empty() {
+                    o.geo = None;
+                } else {
+                    o.geo = Some(g);
+                }
+                if o.geo.is_some() && ui.button("Remove all nodes").clicked() {
+                    o.geo = None;
+                }
+            });
+        });
+    // One Undo step per edit, taken when the pointer is released.
+    if let (Some(i), Some(before_geo)) = (selected, before_geo) {
+        if project.objects[i].geo != before_geo && ed.geo_before.is_none() {
+            let mut before = project.objects.clone();
+            before[i].geo = before_geo;
+            ed.geo_before = Some(before);
+        }
+    }
+    if ed.geo_before.is_some() && !ctx.input(|i| i.pointer.any_down()) {
+        if let Some(before) = ed.geo_before.take() {
+            ed.undo.push(before);
+            if ed.undo.len() > 40 {
+                ed.undo.remove(0);
+            }
+            ed.redo.clear();
+        }
+    }
+    ed.geo_open = open;
+}
+
+/// Where a stroke drawn at `at` lands: on a plane through the object, facing the camera.
+fn pencil_point(o: &Object, normal: V3, view: &View, at: Pos2) -> Option<V3> {
+    let ray = view.ray(at);
+    let denom = ray.dot(normal);
+    if denom.abs() < 1e-4 {
+        return None;
+    }
+    let t = (o.pos - view.eye).dot(normal) / denom;
+    (t > 0.0).then(|| o.rotation().unapply(view.eye + ray * t - o.pos))
+}
+
+fn pencil_interact(ed: &mut Editor, project: &mut Project, response: &egui::Response, view: &View, hit_at: &dyn Fn(&Project, Pos2) -> Option<Hit>) {
+    let is_pencil = |p: &Project, i: usize| p.objects.get(i).is_some_and(|o| o.pencil.is_some());
+    if response.clicked() {
+        if let Some(h) = response.interact_pointer_pos().and_then(|at| hit_at(project, at)) {
+            ed.selected = Some(h.object);
+        }
+    }
+    let Some(i) = ed.selected.filter(|&i| is_pencil(project, i)) else {
+        // Without a pencil object selected, dragging orbits.
+        if response.dragged() {
+            let d = response.drag_delta();
+            ed.camera.yaw -= d.x * 0.01;
+            ed.camera.pitch = (ed.camera.pitch + d.y * 0.01).clamp(-1.5, 1.5);
+        }
+        return;
+    };
+    if response.dragged_by(egui::PointerButton::Secondary) || response.dragged_by(egui::PointerButton::Middle) {
+        let d = response.drag_delta();
+        ed.camera.yaw -= d.x * 0.01;
+        ed.camera.pitch = (ed.camera.pitch + d.y * 0.01).clamp(-1.5, 1.5);
+        return;
+    }
+    let time = ed.clock.time;
+    let (color, width) = (ed.pencil_color, ed.pencil_width);
+    if response.drag_started() {
+        ed.checkpoint(project);
+        ed.pencil_plane = Some(view.forward);
+        let o = &mut project.objects[i];
+        let first = response.interact_pointer_pos().and_then(|at| pencil_point(o, view.forward, view, at));
+        if let (Some(p), Some(pencil)) = (first, o.pencil.as_mut()) {
+            pencil.frame_at(time).strokes.push(crate::pencil::Stroke { points: vec![p], color, width });
+        }
+    }
+    if response.dragged() {
+        if let (Some(normal), Some(at)) = (ed.pencil_plane, response.interact_pointer_pos()) {
+            let o = &mut project.objects[i];
+            if let Some(p) = pencil_point(o, normal, view, at) {
+                let min_gap = view.units_per_point(o.pos) * 2.5;
+                if let Some(stroke) = o.pencil.as_mut().and_then(|pc| pc.frame_at(time).strokes.last_mut()) {
+                    if stroke.points.last().is_none_or(|&l| (l - p).len() >= min_gap) {
+                        stroke.points.push(p);
+                    }
+                }
+            }
+        }
+    }
+    if response.drag_stopped() {
+        ed.pencil_plane = None;
+    }
+}
+
+fn pencil_bar(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
+    let selected = ed.selected.filter(|&i| project.objects.get(i).is_some_and(|o| o.pencil.is_some()));
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("+ New pencil").clicked() {
+            ed.checkpoint(project);
+            project.add_pencil();
+            ed.selected = Some(project.objects.len() - 1);
+        }
+        egui::color_picker::color_edit_button_srgb(ui, &mut ed.pencil_color);
+        ui.add(egui::Slider::new(&mut ed.pencil_width, 0.02..=0.5).logarithmic(true).text("Width"));
+    });
+    let Some(i) = selected else {
+        ui.weak("Select or add a pencil object, then draw in the view. Dragging draws on a flat sheet facing the camera.");
+        return;
+    };
+    let time = ed.clock.time;
+    ui.horizontal_wrapped(|ui| {
+        ui.add(egui::Slider::new(&mut ed.clock.time, 0.0..=10.0).text("Time (s)"));
+        let o = &mut project.objects[i];
+        let Some(pc) = o.pencil.as_mut() else { return };
+        let here = pc.frames.iter().position(|f| (f.time - time).abs() < 1e-3);
+        if ui.button("Undo stroke").clicked() {
+            if let Some(f) = here.and_then(|k| pc.frames.get_mut(k)) {
+                f.strokes.pop();
+            }
+        }
+        if ui.button("Clear frame").clicked() {
+            if let Some(k) = here {
+                pc.frames[k].strokes.clear();
+            }
+        }
+        if ui.button("Next blank frame").clicked() {
+            ed.clock.time = (time + 0.25).min(10.0);
+            pc.frame_at(ed.clock.time);
+        }
+    });
+    let o = &project.objects[i];
+    if let Some(pc) = &o.pencil {
+        ui.weak(format!("{}: {} strokes on {} frames. Move the time slider and draw again to animate.", o.name, pc.stroke_count(), pc.frames.len()));
+    }
+}
+
+/// Draws every pencil object's strokes for the current time.
+fn draw_pencils(painter: &egui::Painter, ed: &Editor, project: &Project, view: &View) {
+    for (i, o) in project.objects.iter().enumerate() {
+        let Some(pc) = &o.pencil else { continue };
+        let r = o.rotation();
+        if let Some(c) = view.project(o.pos) {
+            let col = if ed.selected == Some(i) { ORANGE } else { Color32::from_gray(150) };
+            painter.line_segment([c - Vec2::new(6.0, 0.0), c + Vec2::new(6.0, 0.0)], Stroke::new(1.5_f32, col));
+            painter.line_segment([c - Vec2::new(0.0, 6.0), c + Vec2::new(0.0, 6.0)], Stroke::new(1.5_f32, col));
+        }
+        let Some(frame) = pc.shown(ed.clock.time) else { continue };
+        for s in &frame.strokes {
+            let pts: Vec<Pos2> = s.points.iter().filter_map(|&p| view.project(r.apply(p) + o.pos)).collect();
+            if pts.is_empty() {
+                continue;
+            }
+            let px = (s.width / view.units_per_point(o.pos)).clamp(1.0, 60.0);
+            let color = Color32::from_rgb(s.color[0], s.color[1], s.color[2]);
+            if pts.len() == 1 {
+                painter.circle_filled(pts[0], px * 0.5, color);
+            } else {
+                painter.add(egui::Shape::line(pts, Stroke::new(px, color)));
+            }
+        }
+    }
+}
+
 /// Realistic still image: lights, shadows, metal, glass and glow.
 fn render_window(ctx: &egui::Context, ed: &mut Editor, project: &Project, library: &Library) {
     let mut open = true;
     let quality = ed.render.quality.unwrap_or(Quality::Draft);
     let mut chosen = quality;
+    let mut engine = ed.render.engine;
     let mut start = false;
     let mut save = false;
     egui::Window::new("Render image")
@@ -1188,6 +1579,15 @@ fn render_window(ctx: &egui::Context, ed: &mut Editor, project: &Project, librar
         .show(ctx, |ui| {
             let has_camera = raytrace::scene_camera(project, ed.selected).is_some();
             ui.weak(if has_camera { "Renders through your camera object." } else { "No camera object yet, so this renders your current view." });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Engine");
+                for e in raytrace::Engine::ALL {
+                    ui.selectable_value(&mut engine, e, e.name());
+                }
+            });
+            if engine == raytrace::Engine::Path {
+                ui.weak("Light bounces around the scene, so colours bleed and shadows soften. Slower than Fast, and it looks grainy at Draft.");
+            }
             ui.horizontal_wrapped(|ui| {
                 for q in Quality::ALL {
                     ui.selectable_value(&mut chosen, q, q.name());
@@ -1217,6 +1617,7 @@ fn render_window(ctx: &egui::Context, ed: &mut Editor, project: &Project, librar
             }
         });
     ed.render.quality = Some(chosen);
+    ed.render.engine = engine;
     ed.render.open = open;
     if start {
         let scene = Scene::build(project, library, true);
@@ -1230,7 +1631,7 @@ fn render_window(ctx: &egui::Context, ed: &mut Editor, project: &Project, librar
         ed.render.status.clear();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
-            raytrace::render(&scene, cam, chosen, &job);
+            raytrace::render_with(&scene, cam, chosen, engine, &job);
             ctx2.request_repaint();
         });
     }
@@ -1358,6 +1759,9 @@ fn object_panel(ui: &mut egui::Ui, ed: &mut Editor, project: &mut Project) {
             if ui.button("Shader nodes...").clicked() {
                 ed.shaders_open = true;
             }
+        }
+        if o.shape != Shape::Camera && ui.button("Geometry nodes...").clicked() {
+            ed.geo_open = true;
         }
         if o.shape != Shape::Camera {
             physics_section(ui, o, &mut track);
@@ -1522,6 +1926,9 @@ fn viewport(
     let view = ed.camera.view(rect);
     let meshes = world_meshes(project, library, editing(ed));
     let mut canvas = Canvas::new(rect, ui.ctx().pixels_per_point().min(1.25));
+    if ed.eevee {
+        canvas.sky();
+    }
     for i in -16..=16 {
         let s = i as f32 * 2.0;
         let color = |axis: Color32| if i == 0 { axis } else { Color32::from_gray(78) };
@@ -1538,6 +1945,9 @@ fn viewport(
             }
             None => canvas.mesh(&view, m, shown_color(o), ed.selected == Some(i)),
         }
+    }
+    if ed.eevee {
+        canvas.eevee();
     }
     canvas.outline(ORANGE);
     let image = canvas.image;
@@ -1566,6 +1976,7 @@ fn hud(painter: &egui::Painter, ed: &Editor, project: &Project, rect: Rect) {
         Tool::Rotate => "Rotate".to_string(),
         Tool::Resize => "Resize".to_string(),
         Tool::Sculpt => format!("{:?} brush", ed.brush),
+        Tool::Pencil => "Grease Pencil".to_string(),
         Tool::Edit => format!("Edit {} | {} selected", ["Vertex", "Edge", "Face"][ed.edit.select as usize], ed.edit.sel.len()),
     };
     let tool = if ed.animate { format!("Animate {:.2}s | {tool}", ed.clock.time) } else { tool };
@@ -1589,8 +2000,13 @@ fn toolbar(ui: &mut egui::Ui, ed: &mut Editor, rect: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
     child.spacing_mut().item_spacing.y = 2.0;
     if ed.tool == Tool::Sculpt {
-        for (brush, icon) in Brush::ALL.into_iter().zip([Icon::Draw, Icon::Carve, Icon::Inflate, Icon::Smooth, Icon::Grab]) {
-            if icon_button(&mut child, icon, ed.brush == brush).on_hover_text(format!("{brush:?}")).clicked() {
+        let icons = [Icon::Draw, Icon::Carve, Icon::Inflate, Icon::Smooth, Icon::Grab];
+        for (n, brush) in Brush::ALL.into_iter().enumerate() {
+            let clicked = match icons.get(n) {
+                Some(&icon) => icon_button(&mut child, icon, ed.brush == brush).on_hover_text(format!("{brush:?}")).clicked(),
+                None => child.add_sized([44.0, 28.0], egui::Button::new(egui::RichText::new(brush.short()).size(11.0)).selected(ed.brush == brush)).on_hover_text(format!("{brush:?}")).clicked(),
+            };
+            if clicked {
                 ed.brush = brush;
             }
         }
@@ -1686,6 +2102,10 @@ fn interact(
     };
     if ed.tool == Tool::Edit {
         edit_interact(ed, project, library, response, view);
+        return;
+    }
+    if ed.tool == Tool::Pencil {
+        pencil_interact(ed, project, response, view, &hit_at);
         return;
     }
 
@@ -2191,7 +2611,7 @@ fn transform(o: &mut Object, start: &Object, total: Vec2, tool: Tool, axis: Axis
                 }
             }
         }
-        Tool::Select | Tool::Sculpt | Tool::Edit => {}
+        Tool::Select | Tool::Sculpt | Tool::Edit | Tool::Pencil => {}
     }
 }
 
@@ -2266,6 +2686,7 @@ fn overlay(
     pointer: Option<Pos2>,
 ) {
     draw_effects(painter, project, view, ed.sim.as_ref());
+    draw_pencils(painter, ed, project, view);
     if ed.tool == Tool::Edit {
         edit_overlay(painter, ed, project, view);
         return;
@@ -2328,6 +2749,7 @@ impl eframe::App for App {
         storage.set_string(AI_KEY, self.ai.key.clone());
         storage.set_string(LANG_KEY, self.lang.code().to_string());
         storage.set_string(SIZE_KEY, self.app_size.code().to_string());
+        storage.set_string(EXT_KEY, crate::extensions::save_text());
         storage.set_string(GUEST_KEY, if self.auth.guest { "1" } else { "" }.to_string());
         let (token, user) = self.auth.account.as_ref().map_or((String::new(), String::new()), |a| (a.token.clone(), a.name.clone()));
         storage.set_string(TOKEN_KEY, token);

@@ -24,6 +24,27 @@ pub enum Quality {
     Best,
 }
 
+/// Which renderer makes the still image.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Engine {
+    /// The quick ray tracer: direct light, soft shadows, reflections.
+    #[default]
+    Fast,
+    /// Path tracing: light bounces around the scene, so colours bleed and shadows fill in softly.
+    Path,
+}
+
+impl Engine {
+    pub const ALL: [Engine; 2] = [Engine::Fast, Engine::Path];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Fast => "Fast",
+            Engine::Path => "Path tracing",
+        }
+    }
+}
+
 impl Quality {
     pub const ALL: [Quality; 3] = [Quality::Draft, Quality::Good, Quality::Best];
 
@@ -32,6 +53,15 @@ impl Quality {
             Quality::Draft => "Draft 480x270",
             Quality::Good => "Good 800x450",
             Quality::Best => "Best 1280x720",
+        }
+    }
+
+    /// Samples per pixel when path tracing.
+    pub fn path_samples(self) -> usize {
+        match self {
+            Quality::Draft => 12,
+            Quality::Good => 40,
+            Quality::Best => 96,
         }
     }
 
@@ -352,7 +382,8 @@ fn sky(d: V3) -> V3 {
 const SUN: V3 = V3 { x: -0.45, y: 0.8, z: 0.4 };
 
 impl Scene {
-    fn trace(&self, o: V3, d: V3, depth: u32, rng: &mut Rng, glow: &mut V3) -> V3 {
+    /// Nearest surface along the ray: its material, normal facing the ray, and the point.
+    fn intersect(&self, o: V3, d: V3) -> Option<(Surf, V3, V3)> {
         let tri_hit = self.closest(o, d, 1e9);
         let ground_t = (self.ground && d.y < -1e-5 && o.y > 0.0).then(|| -o.y / d.y);
         let (t, surf, n, p) = match (tri_hit, ground_t) {
@@ -375,10 +406,85 @@ impl Scene {
                 let col = v3(c, c, c * 1.02) * (1.0 - fade) + v3(0.2, 0.22, 0.26) * fade;
                 (gt, Surf { color: col, refl: 0.04, metal: 0.0, emit: 0.0, alpha: 1.0, spec: 0.05, shiny: 20.0 }, v3(0.0, 1.0, 0.0), p)
             }
-            _ => return sky(d),
+            _ => return None,
         };
         let _ = t;
         let n = if n.dot(d) > 0.0 { -n } else { n };
+        Some((surf, n, p))
+    }
+
+    /// One path-traced sample: diffuse light bounces, glossy reflection, glass pass-through.
+    fn path(&self, mut o: V3, mut d: V3, rng: &mut Rng, glow: &mut V3) -> V3 {
+        let mut through = v3(1.0, 1.0, 1.0);
+        let mut sum = V3::default();
+        for bounce in 0..5 {
+            let Some((surf, n, p)) = self.intersect(o, d) else {
+                sum = sum + through.times(sky(d) * 1.1);
+                break;
+            };
+            let eps = p + n * 1e-3;
+            if surf.emit > 0.0 {
+                let e = surf.color * (surf.emit * 1.5);
+                sum = sum + through.times(e);
+                if bounce == 0 {
+                    *glow = *glow + e * 0.5;
+                }
+            }
+            // Clear glass lets the ray carry on straight through.
+            if surf.alpha < 0.999 && rng.next() > surf.alpha {
+                through = through.times(surf.color * 0.4 + v3(0.6, 0.6, 0.6));
+                o = p - n * 1e-3;
+                continue;
+            }
+            // Direct light from the sun and lamps, so small lights don't need luck to be found.
+            let view = -d;
+            let mut direct = V3::default();
+            let mut lamp = |l: V3, color: V3, dist: f32| {
+                let ndl = n.dot(l);
+                if ndl > 0.0 && !self.blocked(eps, l, dist) {
+                    direct = direct + surf.color.times(color) * ndl;
+                }
+            };
+            lamp((SUN.norm() + rng.unit() * 0.06).norm(), v3(1.15, 1.05, 0.9) * 0.9, 1e9);
+            for l in &self.lights {
+                let to = l.pos + rng.unit() * 0.2 - p;
+                let dist = to.len();
+                if dist < l.range && dist > 1e-3 {
+                    lamp(to * (1.0 / dist), l.color * ((1.0 - dist / l.range).powi(2) * 1.6), dist - 0.05);
+                }
+            }
+            sum = sum + through.times(direct) * (1.0 - surf.metal * 0.8);
+            // Pick the next direction: mirror-like for shiny things, diffuse for the rest.
+            let cosine = n.dot(view).max(0.0);
+            let fresnel = surf.refl + (1.0 - surf.refl) * if surf.refl > 0.0 { (1.0 - cosine).powi(5) * 0.6 } else { 0.0 };
+            if rng.next() < fresnel {
+                let tint = surf.color * surf.metal + v3(1.0, 1.0, 1.0) * (1.0 - surf.metal);
+                through = through.times(tint);
+                d = (d - n * (2.0 * d.dot(n)) + rng.unit() * (0.35 / (1.0 + surf.shiny * 0.05))).norm();
+                if d.dot(n) < 0.0 {
+                    d = d - n * (2.0 * d.dot(n));
+                }
+            } else {
+                through = through.times(surf.color);
+                d = (n + rng.unit()).norm();
+            }
+            o = eps;
+            if bounce >= 2 {
+                // Russian roulette keeps long paths cheap.
+                let keep = through.x.max(through.y).max(through.z).clamp(0.1, 0.95);
+                if rng.next() > keep {
+                    break;
+                }
+                through = through * (1.0 / keep);
+            }
+        }
+        // Clamp fireflies from rare bright paths.
+        let m = sum.x.max(sum.y).max(sum.z);
+        if m > 8.0 { sum * (8.0 / m) } else { sum }
+    }
+
+    fn trace(&self, o: V3, d: V3, depth: u32, rng: &mut Rng, glow: &mut V3) -> V3 {
+        let Some((surf, n, p)) = self.intersect(o, d) else { return sky(d) };
         let eps = p + n * 1e-3;
         let mut c = V3::default();
         let albedo = surf.color;
@@ -461,7 +567,13 @@ impl Job {
 
 /// Renders into `job.result` as RGBA bytes. Blocks until done (or cancelled).
 pub fn render(scene: &Scene, cam: Cam, quality: Quality, job: &Job) {
-    let (w, h, spp) = (job.width, job.height, quality.size().2);
+    render_with(scene, cam, quality, Engine::Fast, job);
+}
+
+/// Like `render`, with a choice of engine.
+pub fn render_with(scene: &Scene, cam: Cam, quality: Quality, engine: Engine, job: &Job) {
+    let (w, h) = (job.width, job.height);
+    let spp = if engine == Engine::Path { quality.path_samples() } else { quality.size().2 };
     let forward = cam.forward.norm();
     let right = forward.cross(cam.up).norm();
     let up = right.cross(forward);
@@ -485,7 +597,7 @@ pub fn render(scene: &Scene, cam: Cam, quality: Quality, job: &Job) {
                 let py = (1.0 - (y as f32 + jy) / h as f32 * 2.0) * half;
                 let dir = (forward + right * px + up * py).norm();
                 let mut glow = V3::default();
-                c = c + scene.trace(cam.eye, dir, 0, &mut rng, &mut glow);
+                c = c + if engine == Engine::Path { scene.path(cam.eye, dir, &mut rng, &mut glow) } else { scene.trace(cam.eye, dir, 0, &mut rng, &mut glow) };
                 g = g + glow;
             }
             let k = 1.0 / spp as f32;

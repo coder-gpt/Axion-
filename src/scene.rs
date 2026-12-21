@@ -61,6 +61,12 @@ pub struct Object {
     /// Node shader that made the object's texture.
     #[serde(default)]
     pub shader: Option<crate::shader::Graph>,
+    /// Procedural geometry nodes, run before the modifiers.
+    #[serde(default)]
+    pub geo: Option<crate::geonodes::Graph>,
+    /// Grease Pencil drawing; present on pencil objects.
+    #[serde(default)]
+    pub pencil: Option<crate::pencil::Pencil>,
 }
 
 fn default_tex_scale() -> f32 {
@@ -236,6 +242,8 @@ impl Object {
             texture: None,
             tex_scale: 1.0,
             shader: None,
+            geo: None,
+            pencil: None,
         }
     }
 
@@ -327,8 +335,12 @@ impl Object {
 
     /// `modifiers: false` gives the underlying mesh, which is what Edit mode works on.
     pub fn world_mesh_with(&self, base: &Mesh, modifiers: bool) -> Mesh {
-        let shown;
+        let (shown, procedural);
         let mut m = self.sculpted.as_ref().unwrap_or(base);
+        if modifiers && self.geo.as_ref().is_some_and(|g| g.active()) {
+            procedural = self.geo.as_ref().unwrap().eval(m);
+            m = &procedural;
+        }
         if modifiers && self.modifiers.iter().any(|k| k.on) {
             shown = crate::modifiers::evaluate(m, &self.modifiers);
             m = &shown;
@@ -359,7 +371,7 @@ impl Library {
     /// What to draw for an object that hasn't been sculpted: the full mesh only when a
     /// modifier needs the extra triangles.
     pub fn shown(&self, o: &Object) -> &Mesh {
-        if o.modifiers.iter().any(|k| k.on) {
+        if o.modifiers.iter().any(|k| k.on) || o.geo.as_ref().is_some_and(|g| g.active()) {
             &self.0[o.shape as usize]
         } else {
             &self.1[o.shape as usize]
@@ -432,6 +444,20 @@ impl Project {
         o.size = v3(3.0, 3.0, 3.0);
         o.sculpted = Some(p.mesh());
         o.rot = V3::default();
+        while self.objects.iter().any(|other| (other.pos - o.pos).len() < 1.0) {
+            o.pos.x += 5.0;
+        }
+        self.objects.push(o);
+    }
+
+    /// A Grease Pencil object: an invisible marker that holds hand-drawn strokes.
+    pub fn add_pencil(&mut self) {
+        let name = self.unique_name("Grease Pencil");
+        let mut o = Object::new(Shape::Block, name);
+        o.size = v3(0.4, 0.4, 0.4);
+        o.transparency = 1.0;
+        o.collide = false;
+        o.pencil = Some(crate::pencil::Pencil::default());
         while self.objects.iter().any(|other| (other.pos - o.pos).len() < 1.0) {
             o.pos.x += 5.0;
         }

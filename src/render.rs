@@ -261,6 +261,74 @@ impl Canvas {
         }
     }
 
+    /// Fills the empty background with a sky gradient (the Eevee look). Call before drawing.
+    pub fn sky(&mut self) {
+        let [w, h] = self.image.size;
+        for y in 0..h {
+            let t = y as f32 / h as f32;
+            let c = Color32::from_rgb((46.0 + 30.0 * (1.0 - t)) as u8, (52.0 + 36.0 * (1.0 - t)) as u8, (64.0 + 48.0 * (1.0 - t)) as u8);
+            for x in 0..w {
+                self.image.pixels[y * w + x] = c;
+            }
+        }
+    }
+
+    /// Screen-space ambient occlusion, a soft glow on bright pixels and a light vignette:
+    /// the real-time "Eevee" look. Call after drawing, before the outline.
+    pub fn eevee(&mut self) {
+        let [w, h] = self.image.size;
+        let (radius, offsets) = ((w.min(h) as f32 * 0.018).max(2.0), [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)]);
+        let mut ao = vec![1.0_f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let z = self.depth[y * w + x];
+                if z <= 0.0 {
+                    continue;
+                }
+                let mut hits = 0.0;
+                for (k, (dx, dy)) in offsets.iter().enumerate() {
+                    let r = radius * (1.0 + (k % 2) as f32);
+                    let (sx, sy) = ((x as f32 + dx * r) as isize, (y as f32 + dy * r) as isize);
+                    if sx < 0 || sy < 0 || sx as usize >= w || sy as usize >= h {
+                        continue;
+                    }
+                    let n = self.depth[sy as usize * w + sx as usize];
+                    // A neighbour clearly closer to the camera, but not a different object far in front.
+                    if n > z * 1.012 && n < z * 1.6 {
+                        hits += 1.0;
+                    }
+                }
+                ao[y * w + x] = 1.0 - 0.5 * hits / offsets.len() as f32;
+            }
+        }
+        let mut glow = vec![0.0_f32; w * h * 3];
+        for i in 0..w * h {
+            let c = self.image.pixels[i];
+            let l = (c.r() as f32 * 0.3 + c.g() as f32 * 0.59 + c.b() as f32 * 0.11) / 255.0;
+            if l > 0.82 && self.depth[i] > 0.0 {
+                let k = (l - 0.82) * 5.0;
+                glow[i * 3] = c.r() as f32 * k;
+                glow[i * 3 + 1] = c.g() as f32 * k;
+                glow[i * 3 + 2] = c.b() as f32 * k;
+            }
+        }
+        let r = (w / 80).max(2);
+        for _ in 0..2 {
+            glow = blur3(&glow, w, h, r, true);
+            glow = blur3(&glow, w, h, r, false);
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                let (dx, dy) = (x as f32 / w as f32 - 0.5, y as f32 / h as f32 - 0.5);
+                let vignette = 1.0 - (dx * dx + dy * dy) * 0.5;
+                let c = self.image.pixels[i];
+                let f = |v: u8, g: f32| ((v as f32 * ao[i] + g * 1.6) * vignette).clamp(0.0, 255.0) as u8;
+                self.image.pixels[i] = Color32::from_rgb(f(c.r(), glow[i * 3]), f(c.g(), glow[i * 3 + 1]), f(c.b(), glow[i * 3 + 2]));
+            }
+        }
+    }
+
     /// Traces the edge of the selected object's visible pixels.
     pub fn outline(&mut self, color: Color32) {
         let [w, h] = self.image.size;
@@ -308,4 +376,22 @@ impl Canvas {
             }
         }
     }
+}
+
+fn blur3(src: &[f32], w: usize, h: usize, r: usize, horizontal: bool) -> Vec<f32> {
+    let mut out = vec![0.0; src.len()];
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for y in 0..h {
+        for x in 0..w {
+            for k in 0..3 {
+                let mut sum = 0.0;
+                for d in -(r as i64)..=r as i64 {
+                    let (sx, sy) = if horizontal { ((x as i64 + d).clamp(0, w as i64 - 1), y as i64) } else { (x as i64, (y as i64 + d).clamp(0, h as i64 - 1)) };
+                    sum += src[(sy as usize * w + sx as usize) * 3 + k];
+                }
+                out[(y * w + x) * 3 + k] = sum * norm;
+            }
+        }
+    }
+    out
 }

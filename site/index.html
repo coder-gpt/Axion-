@@ -31,6 +31,7 @@
         <a href="#effects">Particles</a>
         <a href="#water">Water</a>
         <a href="#shaders">Shaders</a>
+        <a href="#pro">Pro tools</a>
         <a href="#textures">Textures</a>
         <a href="#live">Live</a>
         <a href="#account">Account</a>
@@ -210,6 +211,23 @@
       <p><b>In Roblox:</b> the export adds a small Script to the tank. When the game runs it fills the lower part of the tank with <b>Terrain water</b>, and Roblox then floats and slows parts by itself, based on their material. Roblox can't import the Axion water drops themselves.</p></div>
     </section>
 
+    <section id="pro">
+      <h2>Render engines, procedural tools and extensions <span class="badge-new">NEW</span></h2>
+      <h3>Path tracing (Cycles-style)</h3>
+      <p>In <b>Render image</b> choose the <b>Path tracing</b> engine. Light bounces around the scene, so colours bleed from one object onto another and shadows soften. It takes longer than <b>Fast</b> and looks grainy at Draft, so use Good or Best for a clean picture.</p>
+      <h3>Eevee look (real-time)</h3>
+      <p>Turn on <b>View &gt; Eevee look</b> for soft contact shadows, a glow on bright areas and a sky in the viewport. Switch it off on a slow phone.</p>
+      <h3>Geometry nodes</h3>
+      <p>Select an object and press <b>Geometry nodes...</b>. Add cards: <b>Array</b>, <b>Radial array</b>, <b>Grid</b>, <b>Scatter on surface</b>, <b>Noise</b>, <b>Wave</b> and <b>Spherify</b>. Each card changes the geometry from the card above it, and the stored mesh is never changed.</p>
+      <h3>Sculpting toolkit</h3>
+      <p>New brushes: <b>Flat</b> (flatten), <b>Pinch</b>, <b>Crease</b> and <b>Clay</b>, next to Draw, Carve, Inflate, Smooth and Grab. <b>Mirror X</b> works with all of them.</p>
+      <h3>Grease Pencil</h3>
+      <p>Switch to <b>Pencil</b> mode, tap <b>+ New pencil</b> and drag in the view to draw on a flat sheet facing the camera. Move the <b>Time</b> slider and draw again to make a flip-book animation. Strokes move with their pencil object.</p>
+      <h3>Extensions</h3>
+      <p>The <b>Extensions</b> menu runs small scripts that add objects, such as stairs, a ring of pillars or a random city. Open <b>Manage extensions...</b> to install your own script, copy one to share, or remove one. Scripts can't reach files or the internet.</p>
+      <div class="callout"><p>Limits: path tracing and Eevee are made by Axion's own software renderer, so they are simpler than Blender's. Grease Pencil strokes show in the viewport only, not in renders or exports, and a pencil object exports as an invisible part. Geometry nodes are a chain of steps, not a free wiring editor, and are not yet in Roblox exports of sculpted shapes.</p></div>
+    </section>
+
     <section id="shaders">
       <h2>Node shaders and settings <span class="badge-new">NEW</span></h2>
       <p>Select an object, open <b>Texture</b> and press <b>Shader nodes...</b>. Add node cards: <b>Pattern</b> (checker, stripes, noise and more), <b>Mix</b>, <b>Multiply</b>, <b>Add</b>, <b>Invert</b>, <b>Brightness</b> and <b>Hue</b>. Each card picks its inputs from the cards above it. The <b>Result</b> card chooses the final colour and can add <b>Glow</b>, <b>See-through</b> and <b>Repeats</b>.</p>
@@ -329,6 +347,7 @@
       <h2>Release notes</h2>
       <h3>Latest</h3>
       <ul class="styled-list">
+        <li>Path tracing render engine, Eevee viewport look, Geometry nodes, Grease Pencil, four new sculpt brushes and Extensions.</li>
         <li>Node shaders, and a Settings page with App size (Mobile or Desktop, 720 dp).</li>
         <li>Water now floats or sinks objects, splashes, and becomes Terrain water in the Roblox export.</li>
         <li>Windows EXE download.</li>

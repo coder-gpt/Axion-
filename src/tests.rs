@@ -746,3 +746,89 @@ fn desktop_size_is_at_least_720_dp() {
     assert_eq!(AppSize::from_code("desktop"), AppSize::Desktop);
     assert_eq!(AppSize::from_code("anything"), AppSize::Mobile);
 }
+
+#[test]
+fn path_tracing_bleeds_light_and_eevee_draws() {
+    use crate::raytrace::{self, Cam, Engine, Job, Quality, Scene};
+    let lib = Library::new();
+    let mut p = Project::new("Room".into(), Template::Empty);
+    p.add(Shape::Block);
+    p.objects[0].color = [220, 30, 30];
+    p.objects[0].pos = v3(0.0, 1.0, 0.0);
+    let scene = Scene::build(&p, &lib, true);
+    let cam = Cam { eye: v3(0.0, 3.0, 9.0), forward: v3(0.0, -0.2, -1.0).norm(), up: v3(0.0, 1.0, 0.0), fov: 50.0 };
+    let (w, h) = (64, 36);
+    let fast = Job::new(w, h);
+    raytrace::render_with(&scene, cam, Quality::Draft, Engine::Fast, &fast);
+    let path = Job::new(w, h);
+    raytrace::render_with(&scene, cam, Quality::Draft, Engine::Path, &path);
+    let (a, b) = (fast.result.lock().unwrap().clone().unwrap(), path.result.lock().unwrap().clone().unwrap());
+    assert_eq!(a.len(), w * h * 4);
+    assert_eq!(b.len(), w * h * 4);
+    assert_ne!(a, b, "path tracing should look different");
+    assert!(b.chunks(4).any(|px| px[0] > 60), "the red block should show");
+}
+
+#[test]
+fn geometry_nodes_build_and_stay_bounded() {
+    use crate::geonodes::{Graph, Kind, Node};
+    let lib = Library::new();
+    let base = lib.get(Shape::Block).clone();
+    let g = Graph { nodes: vec![Node::new(Kind::Array { count: 4, offset: v3(1.2, 0.0, 0.0) }), Node::new(Kind::Radial { count: 6, radius: 5.0 })] };
+    let out = g.eval(&base);
+    assert_eq!(out.tris.len(), base.tris.len() * 24);
+    let scatter = Graph { nodes: vec![Node::new(Kind::Scatter { count: 50, seed: 3, shape: Shape::Ball, size: 0.1 })] };
+    let s = scatter.eval(&base);
+    assert!(s.tris.len() > base.tris.len() + 50 * 100);
+    let huge = Graph { nodes: vec![Node::new(Kind::Grid { x: 32, z: 32, gap: 1.5 }), Node::new(Kind::Grid { x: 32, z: 32, gap: 1.5 })] };
+    assert!(huge.eval(&base).tris.len() <= 120_000);
+    // The object's mesh follows the graph.
+    let mut p = Project::new("G".into(), Template::Empty);
+    p.add(Shape::Block);
+    p.objects[0].geo = Some(g);
+    assert_eq!(p.objects[0].world_mesh(lib.get(Shape::Block)).tris.len(), base.tris.len() * 24);
+}
+
+#[test]
+fn new_brushes_move_the_surface() {
+    let lib = Library::new();
+    let mut p = Project::new("S".into(), Template::Empty);
+    p.add(Shape::Ball);
+    let o = &mut p.objects[0];
+    sculpt::begin(o, lib.get(Shape::Ball));
+    for brush in [Brush::Flatten, Brush::Pinch, Brush::Crease, Brush::Clay] {
+        let before = o.sculpted.clone().unwrap();
+        sculpt::dab(o, brush, o.pos + v3(0.0, o.size.y * 0.5, 0.0), v3(0.0, 1.0, 0.0), 2.0, 0.8);
+        assert_ne!(before.verts, o.sculpted.as_ref().unwrap().verts, "{brush:?} did nothing");
+    }
+}
+
+#[test]
+fn grease_pencil_frames_hold_and_extensions_run() {
+    use crate::pencil::{Pencil, Stroke};
+    let mut pc = Pencil::default();
+    let s = Stroke { points: vec![v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0)], color: [0, 0, 0], width: 0.1 };
+    pc.frame_at(0.0).strokes.push(s.clone());
+    pc.frame_at(1.0).strokes.push(s.clone());
+    pc.frame_at(1.0).strokes.push(s);
+    assert_eq!(pc.frames.len(), 2);
+    assert_eq!(pc.shown(0.5).unwrap().strokes.len(), 1);
+    assert_eq!(pc.shown(2.0).unwrap().strokes.len(), 2);
+    assert!(Pencil::default().shown(0.0).is_none());
+
+    let mut p = Project::new("E".into(), Template::Empty);
+    for src in crate::extensions::BUILT_IN {
+        let before = p.objects.len();
+        let ext = crate::extensions::parse(src);
+        let msg = crate::extensions::run(&ext.source, &mut p, None).unwrap_or_else(|e| panic!("{}: {e}", ext.name));
+        assert!(p.objects.len() > before, "{} added nothing: {msg}", ext.name);
+    }
+    // The first example colours what it adds.
+    assert_eq!(p.objects[0].color, [180, 170, 160]);
+    // A runaway script is stopped, and a broken one reports an error.
+    assert!(crate::extensions::run("loop { }", &mut p, None).is_err());
+    assert!(crate::extensions::run("add_block(", &mut p, None).is_err());
+    let n = p.objects.len();
+    crate::extensions::run("for i in 0..1000 { add_ball(\"B\", i, 0, 0, 1, 1, 1); }", &mut p, None).unwrap();
+    assert_eq!(p.objects.len(), n + 400);
+}

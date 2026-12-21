@@ -11,10 +11,30 @@ pub enum Brush {
     Inflate,
     Smooth,
     Grab,
+    /// Levels the surface towards a plane.
+    Flatten,
+    /// Pulls the surface in towards the brush centre, sharpening edges.
+    Pinch,
+    /// Cuts a sharp groove.
+    Crease,
+    /// Builds up material while levelling it.
+    Clay,
 }
 
 impl Brush {
-    pub const ALL: [Brush; 5] = [Brush::Draw, Brush::Carve, Brush::Inflate, Brush::Smooth, Brush::Grab];
+    pub const ALL: [Brush; 9] =
+        [Brush::Draw, Brush::Carve, Brush::Inflate, Brush::Smooth, Brush::Grab, Brush::Flatten, Brush::Pinch, Brush::Crease, Brush::Clay];
+
+    /// Short label for brushes that have no icon.
+    pub fn short(self) -> &'static str {
+        match self {
+            Brush::Flatten => "Flat",
+            Brush::Pinch => "Pinch",
+            Brush::Crease => "Crease",
+            Brush::Clay => "Clay",
+            _ => "",
+        }
+    }
 }
 
 /// Area-weighted vertex normals.
@@ -80,6 +100,37 @@ pub fn dab(o: &mut Object, brush: Brush, center: V3, surface: V3, radius: f32, s
                 if f > 0.0 && count[i] > 0 {
                     let average = sum[i] * (1.0 / count[i] as f32);
                     moved.push((i, p + (average - p) * f));
+                }
+            }
+        }
+        Brush::Flatten | Brush::Clay => {
+            // The plane passes through the surface points under the brush, weighted by the falloff.
+            let (mut centre, mut total) = (V3::default(), 0.0);
+            for &p in &world {
+                let f = falloff((p - center).len(), radius);
+                centre = centre + p * f;
+                total += f;
+            }
+            if total > 1e-6 {
+                let plane = centre * (1.0 / total);
+                let lift = if brush == Brush::Clay { radius * 0.05 * strength } else { 0.0 };
+                for (i, &p) in world.iter().enumerate() {
+                    let f = falloff((p - center).len(), radius);
+                    if f > 0.0 {
+                        let off = (p - plane).dot(surface);
+                        let k = f * (strength * 0.6).min(1.0);
+                        moved.push((i, p - surface * (off * k) + surface * (lift * f)));
+                    }
+                }
+            }
+        }
+        Brush::Pinch | Brush::Crease => {
+            for (i, &p) in world.iter().enumerate() {
+                let f = falloff((p - center).len(), radius);
+                if f > 0.0 {
+                    let towards = (center - p) * (f * strength * 0.3);
+                    let groove = if brush == Brush::Crease { surface * (-step * f) } else { V3::default() };
+                    moved.push((i, p + towards + groove));
                 }
             }
         }
