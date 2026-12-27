@@ -887,3 +887,35 @@ fn filmmaker_eases_shots_and_renders_frames() {
     assert_eq!(loaded.fps, 24);
     assert!(loaded.shots.is_empty());
 }
+
+#[test]
+fn bezier_ease_and_animation_layers() {
+    use crate::scene::{Ease, Layer};
+    let mut p = Project::new("L".into(), Template::Empty);
+    p.add(Shape::Block);
+    let o = &mut p.objects[0];
+    o.set_key(0.0);
+    o.pos.x = 10.0;
+    o.set_key(1.0);
+    // The default Bezier handles behave like an ease-in-out; flat handles behave like linear.
+    o.keys[0].ease = Ease::Bezier;
+    let mid = o.pose_at(0.5).unwrap().0.x;
+    assert!((mid - 5.0).abs() < 0.05, "{mid}");
+    assert!(o.pose_at(0.2).unwrap().0.x < 2.0);
+    o.keys[0].bez = [0.33, 0.33, 0.66, 0.66];
+    assert!((o.pose_at(0.25).unwrap().0.x - 2.5).abs() < 0.1);
+    // A layer adds to the base, scaled by its weight, and can be switched off.
+    o.keys[0].ease = Ease::Linear;
+    o.layers.push(Layer { name: "Bounce".into(), on: true, weight: 0.5, keys: Vec::new() });
+    o.layers[0].keys.push(crate::scene::Key { t: 0.0, pos: v3(0.0, 0.0, 0.0), rot: v3(0.0, 0.0, 0.0), size: v3(0.0, 0.0, 0.0), ease: Ease::Linear, bez: crate::scene::default_bezier() });
+    o.layers[0].keys.push(crate::scene::Key { t: 1.0, pos: v3(0.0, 4.0, 0.0), rot: v3(0.0, 0.0, 0.0), size: v3(0.0, 0.0, 0.0), ease: Ease::Linear, bez: crate::scene::default_bezier() });
+    let (pos, _, _) = o.pose_at(1.0).unwrap();
+    assert!((pos.x - 10.0).abs() < 1e-3 && (pos.y - (o.keys[1].pos.y + 2.0)).abs() < 1e-3);
+    o.layers[0].on = false;
+    assert!((o.pose_at(1.0).unwrap().0.y - o.keys[1].pos.y).abs() < 1e-3);
+    // Keying while a layer is on leaves the base holding only what the layer does not.
+    o.layers[0].on = true;
+    o.follow(1.0);
+    o.set_key(1.0);
+    assert!((o.keys[1].pos.y - 0.0).abs() < 1e-3 || (o.pose_at(1.0).unwrap().0.y - pos.y).abs() < 1e-3);
+}

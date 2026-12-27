@@ -8,7 +8,7 @@ use crate::icons::{icon_button, Icon};
 use crate::math::{v3, V3};
 use crate::raytrace::{self, Engine, Job, Quality, Scene};
 use crate::mesh::Shape;
-use crate::scene::{Ease, Library, Object, Project, Shot};
+use crate::scene::{default_bezier, pose_of, Ease, Key, Layer, Library, Object, Project, Shot};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -84,6 +84,9 @@ pub struct FilmUi {
     axes: [bool; 3],
     /// Look through the shot's camera instead of the work view.
     pub camera_view: bool,
+    /// Animation layer being edited on the selected object: 0 is the base animation.
+    pub layer: usize,
+    layer_obj: Option<usize>,
     quality: Quality,
     engine: Engine,
     job: Option<Arc<FilmJob>>,
@@ -100,6 +103,8 @@ impl Default for FilmUi {
             group: Group::Position,
             axes: [true; 3],
             camera_view: false,
+            layer: 0,
+            layer_obj: None,
             quality: Quality::Draft,
             engine: Engine::Fast,
             job: None,
@@ -229,6 +234,44 @@ fn playhead(ui: &egui::Ui, rect: Rect, axis: TimeAxis, time: f32) {
     painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], Stroke::new(1.5_f32, accent));
 }
 
+/// The layer being edited for object `i`: only the selected object can have one picked.
+fn lay(selected: Option<usize>, layer: usize, i: usize) -> usize {
+    if selected == Some(i) { layer } else { 0 }
+}
+
+/// A number that changes when the object's pose or any animation key changes.
+fn signature(o: &Object) -> f32 {
+    let mut s = o.pos.x + o.pos.y * 3.0 + o.pos.z * 5.0 + o.rot.x * 7.0 + o.rot.y * 11.0 + o.rot.z * 13.0 + o.size.x * 17.0 + o.size.y * 19.0 + o.size.z * 23.0 + o.fov * 29.0;
+    let mut keys_sum = |keys: &[Key]| -> f32 {
+        let mut a = keys.len() as f32 * 31.0;
+        for (n, k) in keys.iter().enumerate() {
+            let m = (n + 1) as f32;
+            a += m * (k.t * 37.0 + k.pos.x + k.pos.y * 3.0 + k.pos.z * 5.0 + k.rot.x * 7.0 + k.rot.y * 11.0 + k.rot.z * 13.0 + k.size.x * 17.0 + k.size.y * 19.0 + k.size.z * 23.0 + (k.ease as u8) as f32 * 41.0 + k.bez[0] * 43.0 + k.bez[1] * 47.0 + k.bez[2] * 53.0 + k.bez[3] * 59.0);
+        }
+        a
+    };
+    s += keys_sum(&o.keys);
+    for l in &o.layers {
+        s += keys_sum(&l.keys) + l.weight * 61.0 + if l.on { 67.0 } else { 0.0 } + l.name.len() as f32;
+    }
+    s
+}
+
+/// Puts a key at `t`, replacing one already there, keeping the keys in order.
+fn put_key(keys: &mut Vec<Key>, t: f32, pos: V3, rot: V3, size: V3) {
+    match keys.iter().position(|k| (k.t - t).abs() < GAP) {
+        Some(i) => {
+            keys[i].pos = pos;
+            keys[i].rot = rot;
+            keys[i].size = size;
+        }
+        None => {
+            keys.push(Key { t, pos, rot, size, ease: Ease::default(), bez: default_bezier() });
+            keys.sort_by(|a, b| a.t.total_cmp(&b.t));
+        }
+    }
+}
+
 /// Neighbouring keys limit how far a key may be dragged in time.
 fn time_limits(keys: &[crate::scene::Key], i: usize, length: f32) -> (f32, f32) {
     let lo = if i == 0 { 0.0 } else { keys[i - 1].t + GAP };
@@ -251,11 +294,17 @@ pub fn dock(
         }
     });
     ui.separator();
+    // The layer pick belongs to one object.
+    if film.layer_obj != *selected {
+        film.layer_obj = *selected;
+        film.layer = 0;
+        film.sel = None;
+    }
     // Undo bookkeeping: remember the selected object before this frame's edits.
     let watched = selected.filter(|&i| i < project.objects.len());
     let before = watched.map(|i| {
         let o = &project.objects[i];
-        (o.pos, o.rot, o.size, o.fov, o.keys.clone())
+        (signature(o), (o.pos, o.rot, o.size, o.fov, o.keys.clone(), o.layers.clone()))
     });
     match film.tab {
         Tab::Set => animation_set(ui, clock, film, selected, project),
@@ -264,17 +313,11 @@ pub fn dock(
         Tab::Shots => shots(ui, clock, project),
         Tab::Render => render_tab(ui, film, project, ctx),
     }
-    if let (Some(i), Some(b)) = (watched, before) {
+    if let (Some(i), Some((sig, old))) = (watched, before) {
         if let Some(o) = project.objects.get(i) {
-            let now = (o.pos, o.rot, o.size, o.fov, &o.keys);
-            let changed = b.0 != now.0 || b.1 != now.1 || b.2 != now.2 || b.3 != now.3 || b.4.len() != now.4.len() || b.4.iter().zip(now.4.iter()).any(|(x, y)| x.t != y.t || x.pos != y.pos || x.rot != y.rot || x.size != y.size || x.ease != y.ease);
-            if changed && film.pending.is_none() {
+            if signature(o) != sig && film.pending.is_none() {
                 let mut all = project.objects.clone();
-                all[i].pos = b.0;
-                all[i].rot = b.1;
-                all[i].size = b.2;
-                all[i].fov = b.3;
-                all[i].keys = b.4;
+                (all[i].pos, all[i].rot, all[i].size, all[i].fov, all[i].keys, all[i].layers) = old;
                 film.pending = Some(all);
             }
         }
@@ -299,6 +342,11 @@ fn animation_set(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
         }
         let o = &mut project.objects[i];
         ui.strong(&o.name);
+        layer_bar(ui, film, o);
+        if film.layer > 0 && film.layer <= o.layers.len() {
+            layer_values(ui, o, film.layer - 1, t);
+            return;
+        }
         let before = o.clone_transform();
         let mut changed = false;
         for (name, group, range, speed) in [("Position", Group::Position, 200.0, 0.1), ("Rotation", Group::Rotation, 360.0, 1.0), ("Size", Group::Size, 100.0, 0.05)] {
@@ -348,9 +396,83 @@ fn animation_set(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
     });
 }
 
+/// Pick, add and tune the animation layers of an object.
+fn layer_bar(ui: &mut egui::Ui, film: &mut FilmUi, o: &mut Object) {
+    let before = film.layer;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Layer");
+        let shown = if film.layer == 0 || film.layer > o.layers.len() { "Base".to_string() } else { o.layers[film.layer - 1].name.clone() };
+        egui::ComboBox::from_id_salt("layer").selected_text(shown).show_ui(ui, |ui| {
+            ui.selectable_value(&mut film.layer, 0, "Base");
+            for (n, l) in o.layers.iter().enumerate() {
+                ui.selectable_value(&mut film.layer, n + 1, &l.name);
+            }
+        });
+        if ui.button("+ Layer").on_hover_text("Add an animation on top of the base one").clicked() {
+            if o.keys.is_empty() {
+                o.set_key(0.0);
+            }
+            o.layers.push(Layer { name: format!("Layer {}", o.layers.len() + 1), on: true, weight: 1.0, keys: Vec::new() });
+            film.layer = o.layers.len();
+        }
+    });
+    if film.layer > 0 && film.layer <= o.layers.len() {
+        let mut delete = false;
+        let l = &mut o.layers[film.layer - 1];
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut l.on, "On");
+            ui.add(egui::Slider::new(&mut l.weight, -1.0..=2.0).text("Weight"));
+            delete = ui.button("Delete layer").clicked();
+        });
+        if delete {
+            o.layers.remove(film.layer - 1);
+            film.layer = 0;
+        }
+    }
+    if film.layer != before {
+        film.sel = None;
+    }
+}
+
+/// A layer's own offsets at the playhead. Changing one keys it on that layer.
+fn layer_values(ui: &mut egui::Ui, o: &mut Object, li: usize, t: f32) {
+    ui.weak("This layer adds to the base animation. Values here are offsets.");
+    let (mut pos, mut rot, mut size) = pose_of(&o.layers[li].keys, t).unwrap_or_default();
+    let mut changed = false;
+    for (name, v, range) in [("Move", &mut pos, 100.0), ("Turn", &mut rot, 360.0), ("Grow", &mut size, 50.0)] {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            for (axis, color) in AXIS_COLORS.iter().enumerate() {
+                let mut value = comp(*v, axis);
+                let edited = ui
+                    .scope(|ui| {
+                        ui.visuals_mut().override_text_color = Some(*color);
+                        ui.add(egui::DragValue::new(&mut value).speed(0.1).range(-range..=range)).changed()
+                    })
+                    .inner;
+                if edited {
+                    set_comp(v, axis, value);
+                    changed = true;
+                }
+            }
+        });
+    }
+    if changed {
+        put_key(&mut o.layers[li].keys, t, pos, rot, size);
+    }
+    if ui.button("Delete key here").clicked() {
+        let keys = &mut o.layers[li].keys;
+        if let Some(i) = keys.iter().position(|k| (k.t - t).abs() < 0.1) {
+            keys.remove(i);
+        }
+    }
+    ui.weak(format!("{} keys on this layer.", o.layers[li].keys.len()));
+}
+
 /// Every object's keys on one timeline.
 fn motion_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selected: &mut Option<usize>, project: &mut Project) {
-    let rows: Vec<usize> = (0..project.objects.len()).filter(|&i| !project.objects[i].keys.is_empty() || *selected == Some(i)).collect();
+    let (layer, sel0) = (film.layer, *selected);
+    let rows: Vec<usize> = (0..project.objects.len()).filter(|&i| !project.objects[i].keys_ref(lay(sel0, layer, i)).is_empty() || sel0 == Some(i)).collect();
     let (ruler_rect, axis) = ruler(ui, clock, project, 96.0);
     let height = (rows.len() as f32 * 24.0).max(24.0);
     let body_h = (ui.available_height() - 40.0).max(60.0).min(height);
@@ -371,8 +493,9 @@ fn motion_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
             }
             let length = project.length;
             let fps = project.fps;
-            for k in 0..project.objects[i].keys.len() {
-                let key = project.objects[i].keys[k];
+            let l = lay(sel0, layer, i);
+            for k in 0..project.objects[i].keys_ref(l).len() {
+                let key = project.objects[i].keys_ref(l)[k];
                 let at = Pos2::new(axis.x(key.t), y + 11.5);
                 let hit = ui.interact(Rect::from_center_size(at, Vec2::splat(20.0)), ui.id().with(("key", i, k)), Sense::click_and_drag());
                 if hit.clicked() || hit.drag_started() {
@@ -381,8 +504,8 @@ fn motion_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
                 }
                 if hit.dragged() {
                     if let Some(p) = hit.interact_pointer_pos() {
-                        let (lo, hi) = time_limits(&project.objects[i].keys, k, length);
-                        project.objects[i].keys[k].t = axis.t(p.x, fps).clamp(lo, hi);
+                        let (lo, hi) = time_limits(project.objects[i].keys_ref(l), k, length);
+                        project.objects[i].keys_mut(l)[k].t = axis.t(p.x, fps).clamp(lo, hi);
                     }
                 }
                 let is_sel = film.sel == Some((i, k));
@@ -400,14 +523,17 @@ fn motion_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
 
 /// Ease, delete and copy for the key picked in the motion or graph editor.
 fn key_tools(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selected: &mut Option<usize>, project: &mut Project) {
-    let valid = film.sel.filter(|&(i, k)| project.objects.get(i).is_some_and(|o| k < o.keys.len()));
+    let layer = film.layer;
+    let sel_now = *selected;
+    let valid = film.sel.filter(|&(i, k)| project.objects.get(i).is_some_and(|o| k < o.keys_ref(lay(sel_now, layer, i)).len()));
     ui.horizontal_wrapped(|ui| {
         let Some((i, k)) = valid else {
             ui.weak("Tap a key to edit it. Drag keys to retime them.");
             return;
         };
         let fps = project.fps.max(1) as f32;
-        let key = &mut project.objects[i].keys[k];
+        let l = lay(sel_now, layer, i);
+        let key = &mut project.objects[i].keys_mut(l)[k];
         ui.label(format!("Key at frame {}", (key.t * fps).round() as i32));
         egui::ComboBox::from_id_salt("ease").selected_text(format!("Ease: {}", key.ease.name())).show_ui(ui, |ui| {
             for e in Ease::ALL {
@@ -417,7 +543,7 @@ fn key_tools(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selected: 
         if ui.button("Copy to playhead").clicked() {
             let mut copy = *key;
             copy.t = clock.time;
-            let keys = &mut project.objects[i].keys;
+            let keys = project.objects[i].keys_mut(l);
             if let Some(existing) = keys.iter().position(|x| (x.t - copy.t).abs() < GAP) {
                 keys[existing] = copy;
             } else {
@@ -427,7 +553,7 @@ fn key_tools(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selected: 
             film.sel = None;
         }
         if ui.button("Delete key").clicked() {
-            project.objects[i].keys.remove(k);
+            project.objects[i].keys_mut(l).remove(k);
             film.sel = None;
             *selected = Some(i);
         }
@@ -455,14 +581,15 @@ fn graph_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selecte
     let painter = ui.painter_at(plot);
     painter.rect_filled(plot, 4.0, Color32::from_black_alpha(80));
     let group = film.group;
+    let layer = film.layer;
     let o = &project.objects[i];
-    if o.keys.is_empty() {
+    if o.keys_ref(layer).is_empty() {
         painter.text(plot.center(), egui::Align2::CENTER_CENTER, "No keys yet. Change a value in Animation set.", egui::FontId::proportional(12.0), Color32::from_gray(150));
         return;
     }
     // Value range of everything shown.
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    for k in &o.keys {
+    for k in o.keys_ref(layer) {
         for a in 0..3 {
             if film.axes[a] {
                 let v = comp(group.pick(k), a);
@@ -497,7 +624,7 @@ fn graph_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selecte
         let pts: Vec<Pos2> = (0..=steps)
             .filter_map(|s| {
                 let t = project.length * s as f32 / steps as f32;
-                let (pos, rot, size) = o.pose_at(t)?;
+                let (pos, rot, size) = pose_of(o.keys_ref(layer), t)?;
                 let v = match group {
                     Group::Position => pos,
                     Group::Rotation => rot,
@@ -511,13 +638,13 @@ fn graph_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selecte
     playhead(ui, plot, axis, clock.time);
     // Key points.
     let (length, fps) = (project.length, project.fps);
-    let key_count = project.objects[i].keys.len();
+    let key_count = project.objects[i].keys_ref(layer).len();
     for k in 0..key_count {
         for a in 0..3 {
             if !film.axes[a] {
                 continue;
             }
-            let key = project.objects[i].keys[k];
+            let key = project.objects[i].keys_ref(layer)[k];
             let at = Pos2::new(axis.x(key.t), y_of(comp(group.pick(&key), a)));
             let hit = ui.interact(Rect::from_center_size(at, Vec2::splat(22.0)), ui.id().with(("gk", k, a)), Sense::click_and_drag());
             if hit.clicked() || hit.drag_started() {
@@ -525,7 +652,7 @@ fn graph_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selecte
             }
             if hit.dragged() {
                 if let Some(p) = hit.interact_pointer_pos() {
-                    let keys = &mut project.objects[i].keys;
+                    let keys = project.objects[i].keys_mut(layer);
                     let (tlo, thi) = time_limits(keys, k, length);
                     keys[k].t = axis.t(p.x, fps).clamp(tlo, thi);
                     set_comp(group.pick_mut(&mut keys[k]), a, v_of(p.y.clamp(plot.top(), plot.bottom())));
@@ -533,6 +660,32 @@ fn graph_editor(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, selecte
             }
             let chosen = film.sel == Some((i, k));
             painter.circle(at, if chosen { 6.5 } else { 4.5 }, if chosen { Color32::from_rgb(255, 220, 80) } else { AXIS_COLORS[a] }, Stroke::new(1.0_f32, Color32::BLACK));
+        }
+    }
+    // Bezier handles of the picked key's move to the next key, drawn on the first shown axis.
+    if let (Some((si, sk)), Some(a)) = (film.sel, (0..3).find(|&a| film.axes[a])) {
+        let keys = project.objects[i].keys_ref(layer);
+        if si == i && sk + 1 < keys.len() && keys[sk].ease == Ease::Bezier {
+            let (k0, k1) = (keys[sk], keys[sk + 1]);
+            let (p0, p3) = (Pos2::new(axis.x(k0.t), y_of(comp(group.pick(&k0), a))), Pos2::new(axis.x(k1.t), y_of(comp(group.pick(&k1), a))));
+            let (dx, mut dy) = (p3.x - p0.x, p3.y - p0.y);
+            if dy.abs() < 6.0 {
+                dy = if dy < 0.0 { -40.0 } else { 40.0 };
+            }
+            let mut bez = k0.bez;
+            for (h, anchor) in [(0, p0), (1, p3)] {
+                let at = p0 + Vec2::new(bez[h * 2] * dx, bez[h * 2 + 1] * dy);
+                painter.line_segment([anchor, at], Stroke::new(1.0_f32, Color32::from_gray(190)));
+                let hit = ui.interact(Rect::from_center_size(at, Vec2::splat(26.0)), ui.id().with(("bez", h)), Sense::click_and_drag());
+                if hit.dragged() {
+                    if let Some(p) = hit.interact_pointer_pos() {
+                        bez[h * 2] = ((p.x - p0.x) / dx.max(1.0)).clamp(0.0, 1.0);
+                        bez[h * 2 + 1] = ((p.y - p0.y) / dy).clamp(-1.0, 2.0);
+                    }
+                }
+                painter.circle(at, 6.0, Color32::WHITE, Stroke::new(1.5_f32, Color32::from_rgb(255, 140, 40)));
+            }
+            project.objects[i].keys_mut(layer)[sk].bez = bez;
         }
     }
     key_tools(ui, clock, film, selected, project);

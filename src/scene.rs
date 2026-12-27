@@ -16,6 +16,39 @@ pub struct Key {
     /// How the motion eases from this key to the next.
     #[serde(default)]
     pub ease: Ease,
+    /// Handles of the Bezier ease: x1, y1, x2, y2 as in a CSS cubic-bezier.
+    #[serde(default = "default_bezier")]
+    pub bez: [f32; 4],
+}
+
+pub fn default_bezier() -> [f32; 4] {
+    [0.42, 0.0, 0.58, 1.0]
+}
+
+/// Position, rotation and size at `t` from a list of keys, holding the ends.
+pub fn pose_of(keys: &[Key], t: f32) -> Option<(V3, V3, V3)> {
+    let first = keys.first()?;
+    let last = keys.last()?;
+    if t <= first.t {
+        return Some((first.pos, first.rot, first.size));
+    }
+    if t >= last.t {
+        return Some((last.pos, last.rot, last.size));
+    }
+    let i = keys.iter().position(|k| k.t >= t)?;
+    let (a, b) = (keys[i - 1], keys[i]);
+    let k = a.ease.apply((t - a.t) / (b.t - a.t), a.bez);
+    let mix = |p: V3, q: V3| p + (q - p) * k;
+    Some((mix(a.pos, b.pos), mix(a.rot, b.rot), mix(a.size, b.size)))
+}
+
+/// An extra animation added on top of the base one. Its keys are offsets.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Layer {
+    pub name: String,
+    pub on: bool,
+    pub weight: f32,
+    pub keys: Vec<Key>,
 }
 
 /// The shape of the move between two keys.
@@ -29,10 +62,12 @@ pub enum Ease {
     SlowOut,
     /// Stays put until the next key, then jumps.
     Hold,
+    /// A curve shaped by two handles, which the graph editor lets you drag.
+    Bezier,
 }
 
 impl Ease {
-    pub const ALL: [Ease; 5] = [Ease::Linear, Ease::Smooth, Ease::SlowIn, Ease::SlowOut, Ease::Hold];
+    pub const ALL: [Ease; 6] = [Ease::Linear, Ease::Smooth, Ease::SlowIn, Ease::SlowOut, Ease::Hold, Ease::Bezier];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -41,17 +76,32 @@ impl Ease {
             Ease::SlowIn => "Slow in",
             Ease::SlowOut => "Slow out",
             Ease::Hold => "Hold",
+            Ease::Bezier => "Bezier",
         }
     }
 
     /// Maps progress 0..1 along the move to how far the value has gone.
-    pub fn apply(self, k: f32) -> f32 {
+    pub fn apply(self, k: f32, bez: [f32; 4]) -> f32 {
         match self {
             Ease::Linear => k,
             Ease::Smooth => k * k * (3.0 - 2.0 * k),
             Ease::SlowIn => k * k,
             Ease::SlowOut => 1.0 - (1.0 - k) * (1.0 - k),
             Ease::Hold => 0.0,
+            Ease::Bezier => {
+                let [x1, y1, x2, y2] = bez;
+                let at = |s: f32, a: f32, b: f32| 3.0 * (1.0 - s) * (1.0 - s) * s * a + 3.0 * (1.0 - s) * s * s * b + s * s * s;
+                let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+                for _ in 0..24 {
+                    let mid = (lo + hi) * 0.5;
+                    if at(mid, x1, x2) < k {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                at((lo + hi) * 0.5, y1, y2)
+            }
         }
     }
 }
@@ -71,6 +121,9 @@ pub struct Object {
     /// Animation keyframes, sorted by time. Empty when the object isn't animated.
     #[serde(default)]
     pub keys: Vec<Key>,
+    /// Animation layers added on top of `keys`.
+    #[serde(default)]
+    pub layers: Vec<Layer>,
     /// Anchored objects stay put; the others fall when simulating and in Roblox.
     #[serde(default = "yes")]
     pub anchored: bool,
@@ -271,6 +324,7 @@ impl Object {
             color: [163, 162, 165],
             sculpted: None,
             keys: Vec::new(),
+            layers: Vec::new(),
             anchored: true,
             collide: true,
             material: Material::Plastic,
@@ -288,22 +342,33 @@ impl Object {
         }
     }
 
-    /// Position, rotation and size at time `t`, or None if there are no keyframes.
+    /// Position, rotation and size at time `t`: the base animation plus every layer on top.
+    /// None if the base has no keyframes.
     /// Rotation is blended per angle, so a turn from 0 to 360 spins all the way round.
     pub fn pose_at(&self, t: f32) -> Option<(V3, V3, V3)> {
-        let first = self.keys.first()?;
-        let last = self.keys.last()?;
-        if t <= first.t {
-            return Some((first.pos, first.rot, first.size));
+        let (pos, rot, size) = pose_of(&self.keys, t)?;
+        let (p, r, s) = self.layer_offset(t);
+        Some((pos + p, rot + r, size + s))
+    }
+
+    /// What the layers add to the base animation at time `t`.
+    pub fn layer_offset(&self, t: f32) -> (V3, V3, V3) {
+        let mut sum = (V3::default(), V3::default(), V3::default());
+        for l in self.layers.iter().filter(|l| l.on) {
+            if let Some((p, r, s)) = pose_of(&l.keys, t) {
+                sum = (sum.0 + p * l.weight, sum.1 + r * l.weight, sum.2 + s * l.weight);
+            }
         }
-        if t >= last.t {
-            return Some((last.pos, last.rot, last.size));
-        }
-        let i = self.keys.iter().position(|k| k.t >= t)?;
-        let (a, b) = (self.keys[i - 1], self.keys[i]);
-        let k = a.ease.apply((t - a.t) / (b.t - a.t));
-        let mix = |p: V3, q: V3| p + (q - p) * k;
-        Some((mix(a.pos, b.pos), mix(a.rot, b.rot), mix(a.size, b.size)))
+        sum
+    }
+
+    /// The keys of the base animation (layer 0) or of a layer (1 and up).
+    pub fn keys_ref(&self, layer: usize) -> &Vec<Key> {
+        if layer == 0 || layer > self.layers.len() { &self.keys } else { &self.layers[layer - 1].keys }
+    }
+
+    pub fn keys_mut(&mut self, layer: usize) -> &mut Vec<Key> {
+        if layer == 0 || layer > self.layers.len() { &mut self.keys } else { &mut self.layers[layer - 1].keys }
     }
 
     /// Moves the object to where its animation has it at time `t`.
@@ -317,9 +382,11 @@ impl Object {
 
     /// Records the current transform as a keyframe at `t`, replacing one already there.
     pub fn set_key(&mut self, t: f32) {
-        let key = Key { t, pos: self.pos, rot: self.rot, size: self.size, ease: Ease::default() };
+        // Layers add on top, so the base key holds what is left once they are taken off.
+        let (lp, lr, ls) = self.layer_offset(t);
+        let key = Key { t, pos: self.pos - lp, rot: self.rot - lr, size: self.size - ls, ease: Ease::default(), bez: default_bezier() };
         match self.keys.iter().position(|k| (k.t - t).abs() < KEY_GAP) {
-            Some(i) => self.keys[i] = Key { t: self.keys[i].t, ease: self.keys[i].ease, ..key },
+            Some(i) => self.keys[i] = Key { t: self.keys[i].t, ease: self.keys[i].ease, bez: self.keys[i].bez, ..key },
             None => {
                 self.keys.push(key);
                 self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
