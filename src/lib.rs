@@ -22,6 +22,7 @@ mod platform;
 mod render;
 mod scene;
 mod extensions;
+mod film;
 mod geonodes;
 mod pencil;
 mod settings;

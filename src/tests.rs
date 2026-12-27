@@ -832,3 +832,58 @@ fn grease_pencil_frames_hold_and_extensions_run() {
     crate::extensions::run("for i in 0..1000 { add_ball(\"B\", i, 0, 0, 1, 1, 1); }", &mut p, None).unwrap();
     assert_eq!(p.objects.len(), n + 400);
 }
+
+#[test]
+fn filmmaker_eases_shots_and_renders_frames() {
+    use crate::film::{self, FilmJob};
+    use crate::raytrace::{Engine, Quality};
+    use crate::scene::{Ease, Shot};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    let mut p = Project::new("Short film".into(), Template::Empty);
+    p.add(Shape::Block);
+    p.add(Shape::Camera);
+    p.add(Shape::Camera);
+    p.objects[1].pos = v3(0.0, 2.0, 10.0);
+    p.objects[2].pos = v3(8.0, 2.0, 8.0);
+    p.objects[2].name = "Side camera".into();
+    // A move from x=0 to x=10 over a second, with different easing.
+    p.objects[0].set_key(0.0);
+    p.objects[0].pos.x = 10.0;
+    p.objects[0].set_key(1.0);
+    let at = |p: &Project, t: f32| p.objects[0].pose_at(t).unwrap().0.x;
+    assert!((at(&p, 0.5) - 5.0).abs() < 1e-3);
+    p.objects[0].keys[0].ease = Ease::Hold;
+    assert_eq!(at(&p, 0.5), 0.0);
+    p.objects[0].keys[0].ease = Ease::SlowIn;
+    assert!(at(&p, 0.5) < 5.0);
+    p.objects[0].keys[0].ease = Ease::Smooth;
+    assert!((at(&p, 0.5) - 5.0).abs() < 1e-3 && at(&p, 0.25) < 2.5);
+
+    // Shots pick the camera.
+    p.shots.push(Shot { name: "Shot 1".into(), camera: p.objects[1].name.clone(), start: 0.0, end: 0.5 });
+    p.shots.push(Shot { name: "Shot 2".into(), camera: "Side camera".into(), start: 0.5, end: 1.0 });
+    assert_eq!(film::camera_index(&p, 0.2, None), Some(1));
+    assert_eq!(film::camera_index(&p, 0.7, None), Some(2));
+    assert_eq!(film::camera_index(&p, 5.0, None), Some(2));
+
+    // Rendering writes one numbered PNG per frame, and the objects move between frames.
+    p.length = 0.25;
+    p.fps = 8;
+    assert_eq!(film::frame_count(&p), 2);
+    let job = FilmJob { total: 2, done: AtomicUsize::new(0), cancel: AtomicBool::new(false), finished: AtomicBool::new(false), files: Mutex::new(Vec::new()), error: Mutex::new(String::new()) };
+    film::render_frames(&p, Quality::Draft, Engine::Fast, &job);
+    assert!(job.finished.load(Ordering::Relaxed));
+    let files = job.files.lock().unwrap();
+    assert_eq!(files.len(), 2, "{}", job.error.lock().unwrap());
+    assert_eq!(files[0].0, "Short film_0001.png");
+    assert_eq!(&files[1].1[1..4], b"PNG");
+    assert_ne!(files[0].1, files[1].1, "frames should differ as the block moves");
+
+    // Old projects without the new fields still load.
+    let old = r#"{"name":"Old","objects":[]}"#;
+    let loaded: Project = serde_json::from_str(old).unwrap();
+    assert_eq!(loaded.fps, 24);
+    assert!(loaded.shots.is_empty());
+}

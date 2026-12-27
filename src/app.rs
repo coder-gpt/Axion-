@@ -98,6 +98,8 @@ enum Mode {
     Edit,
     Pencil,
     Animate,
+    /// Axion Filmmaker.
+    Film,
 }
 
 pub struct Editor {
@@ -129,6 +131,10 @@ pub struct Editor {
     pub eevee: bool,
     shaders_open: bool,
     geo_open: bool,
+    film_mode: bool,
+    film: crate::film::FilmUi,
+    /// The user's own view, kept while looking through a film camera.
+    work_camera: Option<Camera>,
     ext_open: bool,
     ext_draft: String,
     ext_status: String,
@@ -224,6 +230,9 @@ impl Editor {
             eevee: false,
             shaders_open: false,
             geo_open: false,
+            film_mode: false,
+            film: crate::film::FilmUi::default(),
+            work_camera: None,
             ext_open: false,
             ext_draft: String::new(),
             ext_status: String::new(),
@@ -278,7 +287,8 @@ impl Editor {
     }
 
     fn set_mode(&mut self, mode: Mode) {
-        self.animate = mode == Mode::Animate;
+        self.animate = matches!(mode, Mode::Animate | Mode::Film);
+        self.film_mode = mode == Mode::Film;
         self.clock.playing = false;
         match mode {
             Mode::Sculpt => self.tool = Tool::Sculpt,
@@ -291,6 +301,7 @@ impl Editor {
 
     fn mode(&self) -> Mode {
         match (self.animate, self.tool) {
+            (true, _) if self.film_mode => Mode::Film,
             (true, _) => Mode::Animate,
             (false, Tool::Sculpt) => Mode::Sculpt,
             (false, Tool::Edit) => Mode::Edit,
@@ -471,10 +482,10 @@ impl App {
         let bar = || egui::Frame::new().fill(theme::SURFACE).inner_margin(8);
 
         egui::Panel::top("top").frame(bar()).show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 leave = ui.add(egui::Button::image(logo)).on_hover_text("Start screen").clicked();
                 let mut mode = ed.mode();
-                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Edit, "Edit"), (Mode::Pencil, "Pencil"), (Mode::Animate, "Animate")] {
+                for (m, name) in [(Mode::Object, "Object"), (Mode::Sculpt, "Sculpt"), (Mode::Edit, "Edit"), (Mode::Pencil, "Pencil"), (Mode::Animate, "Animate"), (Mode::Film, "Filmmaker")] {
                     ui.selectable_value(&mut mode, m, name);
                 }
                 if mode != ed.mode() {
@@ -574,7 +585,7 @@ impl App {
                 });
                 ui.separator();
             }
-            if ed.animate {
+            if ed.animate && !ed.film_mode {
                 key_request = animate::timeline(ui, &mut ed.clock, project, ed.selected);
                 ui.separator();
             }
@@ -610,6 +621,33 @@ impl App {
                 });
             }
         });
+
+        if ed.film_mode {
+            let height = (ui.available_height() * 0.45).clamp(150.0, 420.0);
+            egui::Panel::bottom("film").frame(bar()).resizable(true).default_size(height).show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("Axion Filmmaker\u{2122}");
+                });
+                let ctx = ui.ctx().clone();
+                crate::film::dock(ui, &mut ed.clock, &mut ed.film, &mut ed.selected, project, &ctx);
+            });
+        }
+        // One Undo step per Filmmaker edit, taken when the pointer is released.
+        if ed.film.pending.is_some() && !ui.input(|i| i.pointer.any_down()) {
+            if let Some(before) = ed.film.pending.take() {
+                let n = project.objects.len();
+                ed.remember(before, n);
+            }
+        }
+        // Look through the shot's camera: the work view is kept and put back afterwards.
+        if ed.film_mode && ed.film.camera_view {
+            if let Some(cam) = crate::film::through_camera(project, ed.clock.time, ed.selected, &ed.camera) {
+                ed.work_camera.get_or_insert(ed.camera);
+                ed.camera = cam;
+            }
+        } else if let Some(cam) = ed.work_camera.take() {
+            ed.camera = cam;
+        }
 
         if let Some(keep) = sim_end {
             if let Some(sim) = ed.sim.take() {

@@ -13,6 +13,47 @@ pub struct Key {
     pub pos: V3,
     pub rot: V3,
     pub size: V3,
+    /// How the motion eases from this key to the next.
+    #[serde(default)]
+    pub ease: Ease,
+}
+
+/// The shape of the move between two keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ease {
+    #[default]
+    Linear,
+    /// Slow at both ends.
+    Smooth,
+    SlowIn,
+    SlowOut,
+    /// Stays put until the next key, then jumps.
+    Hold,
+}
+
+impl Ease {
+    pub const ALL: [Ease; 5] = [Ease::Linear, Ease::Smooth, Ease::SlowIn, Ease::SlowOut, Ease::Hold];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Ease::Linear => "Linear",
+            Ease::Smooth => "Smooth",
+            Ease::SlowIn => "Slow in",
+            Ease::SlowOut => "Slow out",
+            Ease::Hold => "Hold",
+        }
+    }
+
+    /// Maps progress 0..1 along the move to how far the value has gone.
+    pub fn apply(self, k: f32) -> f32 {
+        match self {
+            Ease::Linear => k,
+            Ease::Smooth => k * k * (3.0 - 2.0 * k),
+            Ease::SlowIn => k * k,
+            Ease::SlowOut => 1.0 - (1.0 - k) * (1.0 - k),
+            Ease::Hold => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -260,7 +301,7 @@ impl Object {
         }
         let i = self.keys.iter().position(|k| k.t >= t)?;
         let (a, b) = (self.keys[i - 1], self.keys[i]);
-        let k = (t - a.t) / (b.t - a.t);
+        let k = a.ease.apply((t - a.t) / (b.t - a.t));
         let mix = |p: V3, q: V3| p + (q - p) * k;
         Some((mix(a.pos, b.pos), mix(a.rot, b.rot), mix(a.size, b.size)))
     }
@@ -276,9 +317,9 @@ impl Object {
 
     /// Records the current transform as a keyframe at `t`, replacing one already there.
     pub fn set_key(&mut self, t: f32) {
-        let key = Key { t, pos: self.pos, rot: self.rot, size: self.size };
+        let key = Key { t, pos: self.pos, rot: self.rot, size: self.size, ease: Ease::default() };
         match self.keys.iter().position(|k| (k.t - t).abs() < KEY_GAP) {
-            Some(i) => self.keys[i] = Key { t: self.keys[i].t, ..key },
+            Some(i) => self.keys[i] = Key { t: self.keys[i].t, ease: self.keys[i].ease, ..key },
             None => {
                 self.keys.push(key);
                 self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -314,6 +355,14 @@ impl Object {
             }
             None => false,
         }
+    }
+
+    /// Position, rotation, size and field of view, for comparing before and after an edit.
+    pub fn clone_transform(&self) -> Object {
+        let mut o = Object::new(self.shape, String::new());
+        (o.pos, o.rot, o.size, o.fov) = (self.pos, self.rot, self.size, self.fov);
+        o.keys = self.keys.clone();
+        o
     }
 
     pub fn rotation(&self) -> M3 {
@@ -390,6 +439,33 @@ pub struct Project {
     pub looping: bool,
     #[serde(default)]
     pub textures: Vec<Texture>,
+    /// Filmmaker: frames per second of the finished film.
+    #[serde(default = "default_fps")]
+    pub fps: u32,
+    /// Filmmaker: which camera shows which part of the film.
+    #[serde(default)]
+    pub shots: Vec<Shot>,
+}
+
+/// A stretch of the film seen through one camera.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shot {
+    pub name: String,
+    /// Name of the camera object.
+    pub camera: String,
+    pub start: f32,
+    pub end: f32,
+}
+
+fn default_fps() -> u32 {
+    24
+}
+
+impl Project {
+    /// The shot playing at time `t`. Times past the last shot stay on it.
+    pub fn shot_at(&self, t: f32) -> Option<&Shot> {
+        self.shots.iter().find(|s| t >= s.start && t < s.end).or_else(|| self.shots.iter().rev().find(|s| t >= s.start))
+    }
 }
 
 fn default_length() -> f32 {
@@ -410,7 +486,7 @@ pub enum Template {
 
 impl Project {
     pub fn new(name: String, template: Template) -> Self {
-        let mut p = Project { name, objects: Vec::new(), length: default_length(), looping: true, textures: Vec::new() };
+        let mut p = Project { name, objects: Vec::new(), length: default_length(), looping: true, textures: Vec::new(), fps: default_fps(), shots: Vec::new() };
         match template {
             Template::Empty => {}
             Template::Block => p.add(Shape::Block),
