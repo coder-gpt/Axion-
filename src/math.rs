@@ -93,6 +93,26 @@ impl M3 {
         let rz = M3([v3(cz, -sz, 0.0), v3(sz, cz, 0.0), V3::Z]);
         ry.mul(rx).mul(rz)
     }
+    /// The degrees `from_degrees` would turn into this matrix.
+    pub fn to_degrees(&self) -> V3 {
+        let m = &self.0;
+        let x = m[1].z.clamp(-1.0, 1.0).asin();
+        if x.cos().abs() > 1e-4 {
+            v3(x.to_degrees(), m[0].z.atan2(m[2].z).to_degrees(), -(m[1].x.atan2(m[1].y)).to_degrees())
+        } else {
+            // Looking straight up or down: fold the turn into Y.
+            v3(x.to_degrees(), (-m[2].x).atan2(m[0].x).to_degrees(), 0.0)
+        }
+    }
+
+    /// The usual matrix product `self * o`, so `a.times(b).apply(v)` turns by `b`, then `a`.
+    pub fn times(&self, o: M3) -> M3 {
+        let col = |j: usize| v3([o.0[0].x, o.0[0].y, o.0[0].z][j], [o.0[1].x, o.0[1].y, o.0[1].z][j], [o.0[2].x, o.0[2].y, o.0[2].z][j]);
+        let (c0, c1, c2) = (col(0), col(1), col(2));
+        let row = |r: V3| v3(r.dot(c0), r.dot(c1), r.dot(c2));
+        M3([row(self.0[0]), row(self.0[1]), row(self.0[2])])
+    }
+
     pub fn apply(&self, v: V3) -> V3 {
         v3(self.0[0].dot(v), self.0[1].dot(v), self.0[2].dot(v))
     }

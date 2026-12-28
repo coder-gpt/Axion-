@@ -139,6 +139,7 @@ pub fn render_frames(project: &Project, quality: Quality, engine: Engine, job: &
         for o in &mut p.objects {
             o.follow(t);
         }
+        crate::rig::solve(&mut p.objects);
         let Some(cam) = camera_index(&p, t, None).and_then(|i| raytrace::scene_camera(&p, Some(i))) else {
             *job.error.lock().unwrap() = "Add a camera first (Add > Camera).".into();
             break;
@@ -340,6 +341,7 @@ fn animation_set(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
                 o.auto_key(t, &before);
             }
         }
+        let mut rig_action: Option<(String, bool)> = None;
         let o = &mut project.objects[i];
         ui.strong(&o.name);
         layer_bar(ui, film, o);
@@ -349,12 +351,22 @@ fn animation_set(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
         }
         let before = o.clone_transform();
         let mut changed = false;
+        let is_bone = o.bone.is_some();
+        if let Some(b) = &o.bone {
+            ui.weak(format!("Bone of {}. Rotation is relative to its parent.", b.parent));
+        }
         for (name, group, range, speed) in [("Position", Group::Position, 200.0, 0.1), ("Rotation", Group::Rotation, 360.0, 1.0), ("Size", Group::Size, 100.0, 0.05)] {
+            if is_bone && group == Group::Position {
+                continue;
+            }
             ui.horizontal(|ui| {
                 ui.label(name);
                 let v = match group {
                     Group::Position => &mut o.pos,
-                    Group::Rotation => &mut o.rot,
+                    Group::Rotation => match o.bone.as_mut() {
+                        Some(b) => &mut b.local,
+                        None => &mut o.rot,
+                    },
                     Group::Size => &mut o.size,
                 };
                 let lo = if group == Group::Size { 0.05 } else { -range };
@@ -392,8 +404,38 @@ fn animation_set(ui: &mut egui::Ui, clock: &mut Clock, film: &mut FilmUi, select
                 o.delete_key_near(t);
             }
         });
+        if let Some(prefix) = rig_prefix(&o.name) {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Walk cycle").on_hover_text("Key a one second walk on this rig's arms and legs").clicked() {
+                    rig_action = Some((prefix.clone(), true));
+                }
+                if ui.button("Clear rig animation").clicked() {
+                    rig_action = Some((prefix.clone(), false));
+                }
+            });
+        }
         ui.weak(format!("{} keys. Drag the numbers, then move the playhead and change them again to animate.", o.keys.len()));
+        if let Some((prefix, walk)) = rig_action {
+            if walk {
+                crate::rig::walk_cycle(project, &prefix);
+            } else {
+                for o in project.objects.iter_mut().filter(|o| o.name.starts_with(&prefix)) {
+                    o.keys.clear();
+                    o.layers.clear();
+                    if let Some(b) = o.bone.as_mut() {
+                        b.local = V3::default();
+                    }
+                }
+            }
+        }
     });
+}
+
+/// "Rig 2 " for an object called "Rig 2 Head".
+fn rig_prefix(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("Rig ")?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (!digits.is_empty() && rest[digits.len()..].starts_with(' ')).then(|| format!("Rig {digits} "))
 }
 
 /// Pick, add and tune the animation layers of an object.

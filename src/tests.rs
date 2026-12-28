@@ -919,3 +919,46 @@ fn bezier_ease_and_animation_layers() {
     o.set_key(1.0);
     assert!((o.keys[1].pos.y - 0.0).abs() < 1e-3 || (o.pose_at(1.0).unwrap().0.y - pos.y).abs() < 1e-3);
 }
+
+#[test]
+fn rigs_swing_from_their_joints() {
+    use crate::math::M3;
+    // Turning degrees into a matrix and back gives the same turn.
+    for r in [v3(10.0, 20.0, 30.0), v3(-40.0, 120.0, 5.0), v3(0.0, -75.0, 80.0)] {
+        let back = M3::from_degrees(r).to_degrees();
+        let (a, b) = (M3::from_degrees(r), M3::from_degrees(back));
+        for k in 0..3 {
+            assert!((a.0[k] - b.0[k]).len() < 1e-3, "{r:?} -> {back:?}");
+        }
+    }
+    let mut p = Project::new("Rig".into(), Template::Empty);
+    let hips = crate::rig::add_humanoid(&mut p);
+    assert_eq!(hips, "Rig 1 Hips");
+    assert_eq!(p.objects.len(), 11);
+    let pos = |p: &Project, name: &str| p.objects.iter().find(|o| o.name == name).unwrap().pos;
+    let rest_hand = pos(&p, "Rig 1 Forearm R");
+    // Raising the right upper arm sideways swings the forearm with it.
+    let arm = p.objects.iter_mut().find(|o| o.name == "Rig 1 Upper arm R").unwrap();
+    arm.bone.as_mut().unwrap().local = v3(0.0, 0.0, 90.0);
+    crate::rig::solve(&mut p.objects);
+    let raised = pos(&p, "Rig 1 Forearm R");
+    assert!((raised - rest_hand).len() > 1.0, "the forearm should have moved");
+    // The shoulder joint itself stays where it was.
+    let torso = p.objects.iter().find(|o| o.name == "Rig 1 Torso").unwrap();
+    let shoulder = torso.pos + torso.rotation().apply(v3(0.67, 0.45, 0.0).times(torso.size));
+    let arm = p.objects.iter().find(|o| o.name == "Rig 1 Upper arm R").unwrap();
+    let joint = arm.pos + arm.rotation().apply(v3(0.0, 0.5, 0.0).times(arm.size));
+    assert!((shoulder - joint).len() < 1e-3);
+    // Moving the hips carries the whole body.
+    let head_before = pos(&p, "Rig 1 Head");
+    p.objects.iter_mut().find(|o| o.name == "Rig 1 Hips").unwrap().pos.x += 4.0;
+    crate::rig::solve(&mut p.objects);
+    assert!((pos(&p, "Rig 1 Head").x - head_before.x - 4.0).abs() < 1e-3);
+    // A walk cycle keys the limbs, and a bone follows its keys.
+    let keyed = crate::rig::walk_cycle(&mut p, "Rig 1 ");
+    assert_eq!(keyed, 8);
+    let thigh = p.objects.iter_mut().find(|o| o.name == "Rig 1 Thigh R").unwrap();
+    assert_eq!(thigh.keys.len(), 5);
+    thigh.follow(0.25);
+    assert!(thigh.bone.as_ref().unwrap().local.x.abs() > 10.0);
+}

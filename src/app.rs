@@ -12,6 +12,7 @@ use crate::meshedit::{self, Op, SelMode, Selection};
 use crate::modifiers::{Axis3, Kind, Modifier};
 use crate::raytrace::{self, Cam, Job, Quality, Scene};
 use crate::render::TexMap;
+use crate::rig;
 use crate::texture::{Pattern, Texture};
 use crate::live::{self, Live};
 use crate::particles;
@@ -527,6 +528,12 @@ impl App {
                             }
                         }
                     });
+                    if ui.button("Character rig").on_hover_text("A person made of bones you can pose and animate").clicked() {
+                        ed.checkpoint(project);
+                        let hips = rig::add_humanoid(project);
+                        ed.selected = project.objects.iter().position(|o| o.name == hips);
+                        ui.close();
+                    }
                     if icon_item(ui, icons, "camera", "Camera").clicked() {
                         ed.checkpoint(project);
                         project.add(Shape::Camera);
@@ -704,6 +711,7 @@ impl App {
                 o.follow(ed.clock.time);
             }
         }
+        rig::solve(&mut project.objects);
 
         let holding = ed.transforming();
         if let Some(sim) = ed.sim.as_mut() {

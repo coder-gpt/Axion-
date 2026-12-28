@@ -124,6 +124,9 @@ pub struct Object {
     /// Animation layers added on top of `keys`.
     #[serde(default)]
     pub layers: Vec<Layer>,
+    /// Set on rig bones: where they hang from. Their keys hold the turn relative to the parent.
+    #[serde(default)]
+    pub bone: Option<crate::rig::Bone>,
     /// Anchored objects stay put; the others fall when simulating and in Roblox.
     #[serde(default = "yes")]
     pub anchored: bool,
@@ -325,6 +328,7 @@ impl Object {
             sculpted: None,
             keys: Vec::new(),
             layers: Vec::new(),
+            bone: None,
             anchored: true,
             collide: true,
             material: Material::Plastic,
@@ -374,9 +378,14 @@ impl Object {
     /// Moves the object to where its animation has it at time `t`.
     pub fn follow(&mut self, t: f32) {
         if let Some((pos, rot, size)) = self.pose_at(t) {
-            self.pos = pos;
-            self.rot = rot;
             self.size = size;
+            if let Some(b) = self.bone.as_mut() {
+                // A bone's place comes from its parent; only its turn is animated.
+                b.local = rot;
+            } else {
+                self.pos = pos;
+                self.rot = rot;
+            }
         }
     }
 
@@ -384,7 +393,8 @@ impl Object {
     pub fn set_key(&mut self, t: f32) {
         // Layers add on top, so the base key holds what is left once they are taken off.
         let (lp, lr, ls) = self.layer_offset(t);
-        let key = Key { t, pos: self.pos - lp, rot: self.rot - lr, size: self.size - ls, ease: Ease::default(), bez: default_bezier() };
+        let turn = self.bone.as_ref().map_or(self.rot, |b| b.local);
+        let key = Key { t, pos: self.pos - lp, rot: turn - lr, size: self.size - ls, ease: Ease::default(), bez: default_bezier() };
         match self.keys.iter().position(|k| (k.t - t).abs() < KEY_GAP) {
             Some(i) => self.keys[i] = Key { t: self.keys[i].t, ease: self.keys[i].ease, bez: self.keys[i].bez, ..key },
             None => {
@@ -398,10 +408,13 @@ impl Object {
     /// a keyframe at time 0 holding `before`, so it starts where it was.
     pub fn auto_key(&mut self, t: f32, before: &Object) {
         if self.keys.is_empty() && t >= KEY_GAP {
-            let (pos, rot, size) = (self.pos, self.rot, self.size);
+            let (pos, rot, size, bone) = (self.pos, self.rot, self.size, self.bone.clone());
             (self.pos, self.rot, self.size) = (before.pos, before.rot, before.size);
+            if let (Some(b), Some(old)) = (self.bone.as_mut(), before.bone.as_ref()) {
+                b.local = old.local;
+            }
             self.set_key(0.0);
-            (self.pos, self.rot, self.size) = (pos, rot, size);
+            (self.pos, self.rot, self.size, self.bone) = (pos, rot, size, bone);
         }
         self.set_key(t);
     }
@@ -429,6 +442,7 @@ impl Object {
         let mut o = Object::new(self.shape, String::new());
         (o.pos, o.rot, o.size, o.fov) = (self.pos, self.rot, self.size, self.fov);
         o.keys = self.keys.clone();
+        o.bone = self.bone.clone();
         o
     }
 

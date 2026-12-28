@@ -20,6 +20,7 @@ mod texture;
 mod physics;
 mod platform;
 mod render;
+mod rig;
 mod scene;
 mod extensions;
 mod film;
