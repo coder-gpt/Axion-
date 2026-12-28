@@ -1,0 +1,53 @@
+name: Test-Android
+on:
+  workflow_dispatch:
+
+# Builds a signed APK with the real key, but changes nothing:
+# the version is not raised and nothing is published to the site or to installed apps.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Show version (not changed)
+        run: grep -m1 '^version' Cargo.toml
+
+      - name: Load signing key
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::The signing secrets are not set."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass:env KEYSTORE_PASSWORD > /dev/null
+
+      - name: Build APK
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          export BLEND_UPDATE_URL="https://$GITHUB_REPOSITORY_OWNER.github.io/$REPO_NAME"
+          cargo install cargo-apk --version 0.10.0 --locked
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          cargo apk build --release --lib
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Test-Android-apk
+          path: target/release/apk/blend-rust.apk
+          retention-days: 7
