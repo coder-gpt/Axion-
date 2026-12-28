@@ -962,3 +962,38 @@ fn rigs_swing_from_their_joints() {
     thigh.follow(0.25);
     assert!(thigh.bone.as_ref().unwrap().local.x.abs() > 10.0);
 }
+
+#[test]
+fn lip_sync_and_sounds() {
+    use crate::{lipsync, sound};
+    let seq = lipsync::shapes("Hello, mom!");
+    assert!(seq.len() >= 5 && seq.last().unwrap().open == 0.0);
+    assert!(seq.iter().any(|s| s.vowel && s.open > 0.9 || s.open > 0.6));
+    let mut p = Project::new("Talk".into(), Template::Empty);
+    p.add(Shape::Block);
+    let o = p.objects.last_mut().unwrap();
+    let rest = o.size;
+    let made = lipsync::apply(o, "Hello, mom!", 0.5, 10.0);
+    assert_eq!(made.len(), seq.len());
+    let layer = o.layers.iter().find(|l| l.name == lipsync::LAYER_NAME).unwrap();
+    assert!(layer.keys.len() >= 5);
+    // Applying again replaces the layer instead of stacking another.
+    lipsync::apply(o, "Hi", 0.0, 10.0);
+    assert_eq!(o.layers.iter().filter(|l| l.name == lipsync::LAYER_NAME).count(), 1);
+    // Saying "a" opens the mouth wider than the closed start.
+    lipsync::apply(o, "ma", 0.0, 4.0);
+    o.follow(0.0);
+    let closed = o.size.y;
+    o.follow(0.25);
+    assert!(o.size.y > closed, "{} vs {}", o.size.y, closed);
+    assert!(rest.y > 0.0);
+    // Sounds mix into a valid, audible WAV.
+    p.sounds.push(sound::SoundClip { kind: sound::Sfx::Chime, start: 0.1, volume: 1.0, pitch: 1.0 });
+    p.sounds.push(sound::SoundClip { kind: sound::Sfx::Whoosh, start: 0.5, volume: 0.5, pitch: 1.0 });
+    let mixed = sound::mix(&p);
+    assert_eq!(mixed.len(), (p.length * sound::RATE as f32) as usize);
+    assert!(mixed.iter().any(|s| s.abs() > 1000));
+    let wav = sound::wav(&mixed);
+    assert_eq!(&wav[0..4], b"RIFF");
+    assert_eq!(wav.len(), 44 + mixed.len() * 2);
+}

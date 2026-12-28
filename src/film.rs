@@ -24,6 +24,7 @@ pub enum Tab {
     Motion,
     Graph,
     Shots,
+    Voice,
     Render,
 }
 
@@ -87,6 +88,11 @@ pub struct FilmUi {
     /// Animation layer being edited on the selected object: 0 is the base animation.
     pub layer: usize,
     layer_obj: Option<usize>,
+    line: String,
+    line_start: f32,
+    line_rate: f32,
+    blips: bool,
+    sfx: crate::sound::Sfx,
     quality: Quality,
     engine: Engine,
     job: Option<Arc<FilmJob>>,
@@ -105,6 +111,11 @@ impl Default for FilmUi {
             camera_view: false,
             layer: 0,
             layer_obj: None,
+            line: String::new(),
+            line_start: 0.0,
+            line_rate: 11.0,
+            blips: true,
+            sfx: crate::sound::Sfx::Beep,
             quality: Quality::Draft,
             engine: Engine::Fast,
             job: None,
@@ -151,6 +162,9 @@ pub fn render_frames(project: &Project, quality: Quality, engine: Engine, job: &
             job.files.lock().unwrap().push((format!("{stem}_{:04}.png", f + 1), raytrace::png(&px, w, h)));
         }
         job.done.store(f + 1, Ordering::Relaxed);
+    }
+    if !project.sounds.is_empty() && !job.cancel.load(Ordering::Relaxed) && job.error.lock().unwrap().is_empty() {
+        job.files.lock().unwrap().push((format!("{stem}_sound.wav"), crate::sound::wav(&crate::sound::mix(project))));
     }
     job.finished.store(true, Ordering::Relaxed);
 }
@@ -290,7 +304,7 @@ pub fn dock(
 ) {
     transport(ui, clock, project, film);
     ui.horizontal_wrapped(|ui| {
-        for (tab, name) in [(Tab::Set, "Animation set"), (Tab::Motion, "Motion editor"), (Tab::Graph, "Graph editor"), (Tab::Shots, "Shots"), (Tab::Render, "Render film")] {
+        for (tab, name) in [(Tab::Set, "Animation set"), (Tab::Motion, "Motion editor"), (Tab::Graph, "Graph editor"), (Tab::Shots, "Shots"), (Tab::Voice, "Voice and sound"), (Tab::Render, "Render film")] {
             ui.selectable_value(&mut film.tab, tab, name);
         }
     });
@@ -312,6 +326,7 @@ pub fn dock(
         Tab::Motion => motion_editor(ui, clock, film, selected, project),
         Tab::Graph => graph_editor(ui, clock, film, selected, project),
         Tab::Shots => shots(ui, clock, project),
+        Tab::Voice => voice_tab(ui, clock, film, *selected, project),
         Tab::Render => render_tab(ui, film, project, ctx),
     }
     if let (Some(i), Some((sig, old))) = (watched, before) {
@@ -794,7 +809,7 @@ fn render_tab(ui: &mut egui::Ui, film: &mut FilmUi, project: &Project, ctx: &egu
                 "Stopped.".into()
             } else {
                 match crate::platform::save_files(&files) {
-                    Ok(where_) => format!("{} pictures. {where_}", files.len()),
+                    Ok(where_) => format!("{} files. {where_}", files.len()),
                     Err(e) => format!("Could not save: {e}"),
                 }
             };
@@ -851,4 +866,74 @@ pub fn through_camera(project: &Project, t: f32, selected: Option<usize>, curren
 #[allow(dead_code)]
 fn unused(_: V3) -> V3 {
     v3(0.0, 0.0, 0.0)
+}
+
+/// Lip sync from typed dialogue and sound effects on the timeline.
+fn voice_tab(ui: &mut egui::Ui, clock: &Clock, film: &mut FilmUi, selected: Option<usize>, project: &mut Project) {
+    use crate::sound::{Sfx, SoundClip};
+    ui.strong("Lip sync");
+    match selected.and_then(|i| project.objects.get(i).map(|o| (i, o.name.clone()))) {
+        Some((_, name)) => ui.label(format!("Mouth or jaw: {name}")),
+        None => ui.weak("Select the object that is the mouth (or a rig jaw)."),
+    };
+    crate::keyboard::text_area(ui, &mut film.line, "Type what the character says");
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Start");
+        ui.add(egui::DragValue::new(&mut film.line_start).range(0.0..=60.0).speed(0.05).suffix(" s"));
+        if ui.small_button("Playhead").clicked() {
+            film.line_start = clock.time;
+        }
+        ui.label("Speed");
+        ui.add(egui::DragValue::new(&mut film.line_rate).range(3.0..=30.0).suffix(" sounds/s"));
+        ui.checkbox(&mut film.blips, "Talk blips");
+    });
+    let ready = selected.is_some() && film.line.chars().any(|c| c.is_alphabetic());
+    if ui.add_enabled(ready, egui::Button::new("Make mouth animation")).clicked() {
+        if let Some(o) = selected.and_then(|i| project.objects.get_mut(i)) {
+            let made = crate::lipsync::apply(o, &film.line, film.line_start, film.line_rate);
+            let end = made.last().map_or(0.0, |m| m.0);
+            if film.blips {
+                project.sounds.retain(|c| c.kind != Sfx::Blip || c.start < film.line_start || c.start > end);
+                for (t, shape) in made.iter().filter(|m| m.1.vowel) {
+                    project.sounds.push(SoundClip { kind: Sfx::Blip, start: *t, volume: 0.35, pitch: 0.8 + shape.open * 0.5 });
+                }
+            }
+            project.length = project.length.max(end + 0.5).min(60.0);
+            film.layer = 0;
+            film.status = format!("Mouth keys are on the \"{}\" layer.", crate::lipsync::LAYER_NAME);
+        }
+    }
+    ui.weak("The letters become mouth shapes on their own layer, so the base animation is not touched. It follows the text, not recorded audio.");
+    ui.separator();
+    ui.strong("Sounds");
+    ui.horizontal_wrapped(|ui| {
+        for s in Sfx::ALL {
+            ui.selectable_value(&mut film.sfx, s, s.name());
+        }
+    });
+    if ui.button(format!("Add {} at the playhead", film.sfx.name())).clicked() {
+        project.sounds.push(SoundClip { kind: film.sfx, start: clock.time, volume: 0.8, pitch: 1.0 });
+        project.sounds.sort_by(|a, b| a.start.total_cmp(&b.start));
+    }
+    let mut gone = None;
+    egui::ScrollArea::vertical().max_height(110.0).id_salt("sounds").show(ui, |ui| {
+        for (i, c) in project.sounds.iter_mut().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(c.kind.name());
+                ui.add(egui::DragValue::new(&mut c.start).range(0.0..=60.0).speed(0.02).suffix(" s"));
+                ui.add(egui::Slider::new(&mut c.volume, 0.0..=1.0).text("vol"));
+                ui.add(egui::DragValue::new(&mut c.pitch).range(0.25..=4.0).speed(0.01).prefix("pitch "));
+                if ui.small_button("Remove").clicked() {
+                    gone = Some(i);
+                }
+            });
+        }
+    });
+    if let Some(i) = gone {
+        project.sounds.remove(i);
+    }
+    if !project.sounds.is_empty() && ui.button("Remove all sounds").clicked() {
+        project.sounds.clear();
+    }
+    ui.weak("Sounds are made by Axion and mixed into a .wav saved with the film's pictures. Importing audio and playing sound in the app are not supported yet.");
 }

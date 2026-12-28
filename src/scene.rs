@@ -526,6 +526,9 @@ pub struct Project {
     /// Filmmaker: which camera shows which part of the film.
     #[serde(default)]
     pub shots: Vec<Shot>,
+    /// Filmmaker: sound effects placed on the timeline.
+    #[serde(default)]
+    pub sounds: Vec<crate::sound::SoundClip>,
 }
 
 /// A stretch of the film seen through one camera.
@@ -567,7 +570,7 @@ pub enum Template {
 
 impl Project {
     pub fn new(name: String, template: Template) -> Self {
-        let mut p = Project { name, objects: Vec::new(), length: default_length(), looping: true, textures: Vec::new(), fps: default_fps(), shots: Vec::new() };
+        let mut p = Project { name, objects: Vec::new(), length: default_length(), looping: true, textures: Vec::new(), fps: default_fps(), shots: Vec::new(), sounds: Vec::new() };
         match template {
             Template::Empty => {}
             Template::Block => p.add(Shape::Block),
